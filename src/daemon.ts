@@ -1,0 +1,62 @@
+import { createServer } from "node:net";
+import { unlinkSync } from "node:fs";
+import { resolvePaths, ensureDirs } from "./paths.ts";
+import { Browser } from "./browser.ts";
+import { CommandQueue } from "./command-queue.ts";
+import { command } from "./commands.ts";
+
+// The CLI owns the lifetime lock before starting this process.
+process.umask(0o077);
+const paths = resolvePaths();
+ensureDirs(paths);
+const browser = new Browser(paths);
+await browser.start();
+browser.onExit = () => process.exit(1);
+const queue = new CommandQueue();
+const MAX_REQUEST_BYTES = 2_000_000;
+
+const server = createServer({allowHalfOpen:true}, socket => {
+  let data = "";
+  let oversized = false;
+  socket.setEncoding("utf8");
+  socket.on("error", () => {});
+  socket.on("data", chunk => {
+    if (oversized) return;
+    data += chunk;
+    if (data.length > MAX_REQUEST_BYTES) {
+      oversized = true;
+      socket.end(JSON.stringify({error:"Request exceeds 2 MB limit"}));
+    }
+  });
+  socket.on("end", async () => {
+    if (oversized) return;
+    try {
+      const args: unknown = JSON.parse(data);
+      if (!Array.isArray(args) || !args.every(arg => typeof arg === "string")) throw Error("Expected command arguments");
+      await queue.run(args, async () => {
+        if (args[0] === "stop") {
+          await new Promise<void>(resolve => socket.end(JSON.stringify({result:{stopped:true}}), () => resolve()));
+          await shutdown();
+          return;
+        }
+        const result = await command(browser,args);
+        socket.end(JSON.stringify({result}));
+      });
+    } catch (error) { socket.end(JSON.stringify({error:String(error)})); }
+  });
+});
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  server.close();
+  await browser.stop();
+  try { unlinkSync(paths.socket); } catch {}
+  process.exit(0);
+}
+try { unlinkSync(paths.socket); } catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+}
+server.listen(paths.socket);
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);

@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+const args = process.argv.slice(2);
+const appVerbs = ["apps","app","flow"];
+const localVerbs = ["exec","ssh","api","profile","mcp","mcp-tools","mcp-call"];
+const browserVerbs = [
+  "open","read","screenshot","click","fill","select","press","scroll",
+  "goto","back","forward","reload","batch","dialog","console","net","eval",
+  "close","tabs","history","stop",
+];
+const verbs = [...localVerbs,...appVerbs,...browserVerbs];
+if (!verbs.includes(args[0])) {
+  console.log(
+    "tiller open URL | tabs | read TAB [--all] | screenshot TAB [--full] | click TAB REF | fill TAB REF TEXT | select TAB REF VALUE | press TAB KEY [REF] | scroll TAB TARGET | goto TAB URL | back TAB | forward TAB | reload TAB | batch TAB | dialog TAB accept|dismiss [TEXT] | console TAB [--errors] | net TAB [--failed] | eval TAB EXPR | close TAB | history | stop | apps [APP|TOOL] | app TOOL [--write] | flow [--write] | profile | exec -- COMMAND [ARG...] | ssh HOST [COMMAND] | api [curl options] URL | mcp | mcp-tools -- PROGRAM | mcp-call TOOL -- PROGRAM"
+  );
+  process.exit(args.length && !["help","--help"].includes(args[0]) ? 1 : 0);
+}
+async function readStdin() {
+  if (process.stdin.isTTY) return "";
+  let text = "";
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) {
+    text += chunk;
+    if (text.length > 1_500_000) throw Error("Input exceeds 1.5 MB");
+  }
+  return text.trim();
+}
+async function run() {
+  if (args[0] === "profile") return (await import("../src/terminal.ts")).profileBounds();
+  if (["exec","ssh","api"].includes(args[0])) {
+    process.exitCode = (await import("../src/terminal.ts")).terminal(args[0], args.slice(1));
+    return;
+  }
+  if (["mcp-tools","mcp-call"].includes(args[0])) return (await import("../src/mcp-client.ts")).mcpClient(args[0],args.slice(1));
+  if (args[0] === "mcp") {
+    await (await import("../src/mcp.ts")).serve();
+    return;
+  }
+  if (appVerbs.includes(args[0])) {
+    const {appCommand} = await import("../src/apps.ts");
+    return appCommand(args);
+  }
+  if (args[0] === "batch" && args.length === 2) {
+    const payload = await readStdin();
+    if (!payload) throw Error("Pass a JSON array of batch steps on stdin");
+    return (await import("../src/client.ts")).browserCommand(["batch", args[1], payload]);
+  }
+  return (await import("../src/client.ts")).browserCommand(args);
+}
+try { const result = await run(); if (result !== undefined) console.log(JSON.stringify(result,null,2)); }
+catch (error) { console.error(error.message); process.exitCode=1; }
