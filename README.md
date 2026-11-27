@@ -7,21 +7,23 @@
 </p>
 
 <p align="center">
-  An invisible, agent-operated headless Chromium daemon, CLI, and MCP server.<br />
-  Compact semantic outlines, tiny post-action diffs, single-round-trip batch actions, and parallel tab isolation.
+  An agent-operated Chromium browser daemon, CLI, and MCP server.<br />
+  Stays hidden in the background until needed, with compact semantic outlines, tiny post-action diffs, single-round-trip batch actions, and on-demand window visibility.
 </p>
 
 ## Why Tiller
 
 Traditional browser automation tools were built for human-authored test suites, not LLM tool loops. Every extra round trip and every full-page accessibility dump costs wall-clock time and context tokens.
 
-Tiller keeps one headless Chromium daemon running on demand over a Unix socket and talks to Chrome DevTools Protocol directly over `--remote-debugging-pipe`:
+Tiller keeps one Chromium daemon running on demand over a Unix socket and talks to Chrome DevTools Protocol directly over `--remote-debugging-pipe`:
 
+- **Hidden until needed, visible on demand:** Launches a real Chromium window silently in Hyprland's `special:tiller` workspace so background agent work never interrupts your screen or steals focus. Bring it onto the built-in laptop display anytime via `tiller show [TAB]`, `tiller toggle`, the MCP `show` tool, or the "Tiller" desktop app launcher, and send it back with `tiller hide`. Set `TILLER_HEADLESS=1` for pure headless operation.
+- **Persistent signed-in profile:** Sign into websites once in Tiller's profile (`~/.local/share/tiller/profile`) and agents reuse those sessions automatically across tasks.
 - **Single-round-trip `batch` actions:** Chain up to 32 `fill`, `click`, `select`, `press`, `scroll`, `goto`, and `wait` steps in one call, settling and diffing once at the end.
 - **Compact semantic outlines and tiny diffs:** Numbered element references (`e1`, `e2`, ...) strip layout noise. After an action, Tiller returns only what changed instead of resending the entire page tree.
-- **Shared multi-agent daemon:** Multiple agents run independent tabs concurrently inside one browser process while same-tab commands stay serialized.
+- **Shared multi-agent daemon:** Multiple agents run independent tabs concurrently inside one browser process while same-tab commands stay serialized. If the window is closed manually, the daemon stays up and relaunches Chromium cleanly on the next command.
 - **Built-in consequence guardrails:** Heuristic checks hold clicks or Enter submissions that appear to `pay`, `send`, or `delete` for human review.
-- **Native MCP server (`tiller mcp`):** Exposes 18 browser and connected-app tools over stdio, including inline PNG screenshots and a warm app client.
+- **Native MCP server (`tiller mcp`):** Exposes 20 browser and connected-app tools over stdio, including `show`/`hide`, inline PNG screenshots, and a warm app client.
 
 ## Benchmark Snapshot (v0.3.0)
 
@@ -43,6 +45,7 @@ Measured locally on Linux (Node v26.13.1, Chromium 155, Playwright 1.64.1) again
 
 - **Node.js 24+** (uses native TypeScript execution)
 - **Chromium** (or Chrome) installed locally, or point `TILLER_CHROMIUM` to a binary
+- **Hyprland 0.56+** (optional) for `special:tiller` silent background placement and `show`/`hide`/`toggle`
 
 ## Install
 
@@ -52,6 +55,14 @@ cd tiller
 npm install
 ln -sf "$(pwd)/bin/tiller" ~/.local/bin/tiller
 ```
+
+Optional: install the desktop entry so you can search for "Tiller" in your application launcher (Walker/Omarchy):
+
+```bash
+tiller install-desktop
+```
+
+This writes `~/.local/share/applications/tiller.desktop` pointing to the CLI with `tiller toggle`. Launching "Tiller" starts the daemon if needed and shows the window on the built-in laptop display; launching it again hides the window back to `special:tiller` without closing agents' tabs.
 
 Verify the installation:
 
@@ -77,13 +88,20 @@ Register `tiller mcp` with any MCP-compatible client (Claude Code, Codex, Antigr
 
 ### Exposed MCP tools
 
-`open`, `goto`, `read`, `click`, `fill`, `select`, `press`, `scroll`, `batch`, `dialog`, `console`, `net`, `eval`, `screenshot`, `close`, `tabs`, `apps`, `app_flow`.
+`open`, `goto`, `read`, `click`, `fill`, `select`, `press`, `scroll`, `batch`, `dialog`, `console`, `net`, `eval`, `screenshot`, `show`, `hide`, `close`, `tabs`, `apps`, `app_flow`.
 
 ## CLI Quickstart
 
 ```bash
-# Open a page and get a compact outline with element refs (e1, e2, ...)
+# Open a page (hidden in special:tiller by default) and get a compact outline
 tiller open https://example.com
+
+# Bring Tiller onto the built-in laptop display for login, CAPTCHA, or review
+tiller show <TAB_ID>
+
+# Send the window back to special:tiller when done (or toggle visibility)
+tiller hide
+tiller toggle
 
 # Chain multiple form actions in one round trip
 tiller batch <TAB_ID> <<'EOF'
@@ -111,18 +129,22 @@ An operator skill is included at [skill/tiller/SKILL.md](skill/tiller/SKILL.md) 
 
 ## Configuration
 
+- `TILLER_HEADLESS`: Set to `1` to force pure headless mode (`--headless=new`). Without a graphical display (`WAYLAND_DISPLAY`/`DISPLAY`), Tiller falls back to headless automatically.
 - `TILLER_CHROMIUM`: Path to the Chromium binary (defaults to `~/.local/bin/chromium` if present, then searches `PATH`).
 - `TILLER_HOME`: Override all state/data/socket paths under a single root (useful for isolated runs and tests).
+- `TILLER_WINDOW_CLASS`: Override the Chromium Wayland app ID / X11 class (defaults to `tiller`, or a per-`TILLER_HOME` class during isolated runs).
 - `TILLER_EXTENSIONS`: Optional comma-separated list of unpacked extension directories to keep loaded (extensions are disabled by default).
 - `TILLER_TMPDIR`: Temporary directory for Chromium sockets (defaults to `/tmp`).
 
 ## Architecture
 
 - `bin/tiller`: Node 24+ native TypeScript CLI entry point.
-- `src/daemon.ts`, `src/client.ts`, `src/command-queue.ts`: On-demand `flock`-guarded Unix-socket daemon with per-tab concurrency and browser-level barriers.
+- `src/daemon.ts`, `src/client.ts`, `src/command-queue.ts`: On-demand `flock`-guarded Unix-socket daemon with per-tab concurrency, browser-level barriers, and automatic Chromium recovery if the window is closed.
 - `src/launch.ts`, `src/cdp.ts`, `src/browser.ts`, `src/tab.ts`: Direct CDP over `--remote-debugging-pipe` with network, console, dialog, and mutation-observer settle tracking.
-- `src/snapshot.ts`, `src/diff.ts`, `src/guard.ts`, `src/commands.ts`: Semantic accessibility outline, incremental snapshot diffs, consequence guard, and tab actions.
+- `src/window.ts`, `src/desktop.ts`: Hyprland special-workspace placement (`show`, `hide`, `toggle`) and desktop launcher installation (`install-desktop`).
+- `src/snapshot.ts`, `src/diff.ts`, `src/guard.ts`, `src/commands.ts`: Semantic accessibility outline, incremental snapshot diffs, consequence guard, and tab/window actions.
 - `src/mcp.ts`, `src/mcp-client.ts`, `src/apps.ts`, `src/app-client.ts`: Stdio MCP server/client and warm connected-app workflow runner.
+- `src/terminal.ts`, `src/profile-marker.ts`, `src/profile-tab.mjs`: Local CLI/SSH/HTTP helpers and fallback regular-Chromium task-window marker with 2-minute unclaimed auto-close.
 
 ## License
 

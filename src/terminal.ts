@@ -19,7 +19,7 @@ export function terminal(verb: string, args: string[]) {
 }
 
 export function profileBounds(): Promise<unknown> {
-  const child = fork(new URL("./profile-marker.ts",import.meta.url), [], {stdio:["ignore","ignore","ignore","ipc"]});
+  const child = fork(new URL("./profile-marker.ts",import.meta.url), [], {detached:true,stdio:["ignore","ignore","ignore","ipc"]});
   return new Promise((resolve,reject) => {
     child.once("error",reject);
     child.once("exit", () => reject(new Error("Task-window marker could not locate the built-in display or start its local page")));

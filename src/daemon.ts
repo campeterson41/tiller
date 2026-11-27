@@ -4,6 +4,7 @@ import { resolvePaths, ensureDirs } from "./paths.ts";
 import { Browser } from "./browser.ts";
 import { CommandQueue } from "./command-queue.ts";
 import { command } from "./commands.ts";
+import { SPECIAL_WORKSPACE } from "./window.ts";
 
 // The CLI owns the lifetime lock before starting this process.
 process.umask(0o077);
@@ -11,7 +12,9 @@ const paths = resolvePaths();
 ensureDirs(paths);
 const browser = new Browser(paths);
 await browser.start();
-browser.onExit = () => process.exit(1);
+browser.onExit = () => {
+  process.stderr.write("tiller: browser exited; will relaunch on next command\n");
+};
 const queue = new CommandQueue();
 const MAX_REQUEST_BYTES = 2_000_000;
 
@@ -38,6 +41,17 @@ const server = createServer({allowHalfOpen:true}, socket => {
           await new Promise<void>(resolve => socket.end(JSON.stringify({result:{stopped:true}}), () => resolve()));
           await shutdown();
           return;
+        }
+        if (args[0] === "hide" && !browser.isAlive()) {
+          socket.end(JSON.stringify({result:{visible:false,workspace:SPECIAL_WORKSPACE,running:false}}));
+          return;
+        }
+        if (args[0] === "tabs" && !browser.isAlive()) {
+          socket.end(JSON.stringify({result:[]}));
+          return;
+        }
+        if (args[0] !== "history") {
+          await browser.ensureStarted();
         }
         const result = await command(browser,args);
         socket.end(JSON.stringify({result}));

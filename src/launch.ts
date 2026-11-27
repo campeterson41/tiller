@@ -7,9 +7,11 @@ import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { Cdp } from "./cdp.ts";
 import type { Paths } from "./paths.ts";
+import { isHeadlessEnv, windowClassFor } from "./window.ts";
 
 export interface LaunchOptions {
   headed?: boolean;
+  windowClass?: string;
   width?: number;
   height?: number;
   gpu?: boolean;
@@ -20,6 +22,8 @@ export interface Launched {
   cdp: Cdp;
   process: ChildProcess;
   product: string;
+  headed: boolean;
+  windowClass: string;
 }
 
 export function findChromium(env: NodeJS.ProcessEnv = process.env): string {
@@ -54,6 +58,8 @@ function extensionFlags(env: NodeJS.ProcessEnv): string[] {
 
 export async function launchChromium(paths: Paths, options: LaunchOptions = {}): Promise<Launched> {
   const binary = findChromium();
+  const headed = options.headed ?? !isHeadlessEnv();
+  const windowClass = options.windowClass ?? windowClassFor();
   const width = options.width ?? 1440;
   const height = options.height ?? 900;
   const flags = [
@@ -78,7 +84,8 @@ export async function launchChromium(paths: Paths, options: LaunchOptions = {}):
     "--disable-features=Translate,MediaRouter,OptimizationHints,CalculateNativeWinOcclusion,PrivacySandboxSettings4",
     ...extensionFlags(process.env),
   ];
-  if (!options.headed) flags.push("--headless=new");
+  if (headed) flags.push(`--class=${windowClass}`);
+  else flags.push("--headless=new");
   // Software compositing keeps the discrete GPU asleep and stays out of the
   // way of the user's interactive browser.
   if (!options.gpu) flags.push("--disable-gpu");
@@ -99,5 +106,5 @@ export async function launchChromium(paths: Paths, options: LaunchOptions = {}):
   });
   const version = await Promise.race([cdp.send("Browser.getVersion"), exited]);
   const product: string = version.product ?? "Chrome/0";
-  return { cdp, process: child, product };
+  return { cdp, process: child, product, headed, windowClass };
 }

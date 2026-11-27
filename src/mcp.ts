@@ -6,13 +6,13 @@ import { browserCommand } from "./client.ts";
 import { appCommand, closeSharedAppClient } from "./apps.ts";
 
 export async function serve() {
-  const server = new McpServer({ name: "tiller", version: "0.3.0" });
+  const server = new McpServer({ name: "tiller", version: "0.4.0" });
   const tab = z.string().describe("Tiller tab ID from open or tabs");
   const ref = z.string().describe("Element reference from the latest outline");
   const text = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
 
   server.registerTool("open", {
-    description: "Open an HTTP(S) page in headless Chromium and return its outline.",
+    description: "Open an HTTP(S) page in Tiller's browser (hidden by default) and return its outline.",
     inputSchema: { url: z.string().url() },
   }, async ({ url }) => text(await browserCommand(["open", url])));
 
@@ -119,9 +119,19 @@ export async function serve() {
   }, async ({ tab }) => text(await browserCommand(["close", tab])));
 
   server.registerTool("tabs", {
-    description: "List Tiller's headless tabs.",
+    description: "List Tiller's open tabs.",
     inputSchema: {},
   }, async () => text(await browserCommand(["tabs"])));
+
+  server.registerTool("show", {
+    description: "Bring Tiller's browser window onto the built-in laptop display and focus it, optionally activating a specific tab first. Use when the user needs to sign in, solve a CAPTCHA, watch, or approve a held pay/send/delete action.",
+    inputSchema: { tab: tab.optional() },
+  }, async ({ tab }) => text(await browserCommand(tab ? ["show", tab] : ["show"])));
+
+  server.registerTool("hide", {
+    description: "Move Tiller's browser window back to its hidden workspace (special:tiller). Call when the user no longer needs to see the window.",
+    inputSchema: {},
+  }, async () => text(await browserCommand(["hide"])));
 
   server.registerTool("apps", {
     description: "Discover supported connected apps or inspect the input schema of one tool.",

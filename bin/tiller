@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 const args = process.argv.slice(2);
 const appVerbs = ["apps","app","flow"];
-const localVerbs = ["exec","ssh","api","profile","mcp","mcp-tools","mcp-call"];
+const localVerbs = ["exec","ssh","api","profile","install-desktop","mcp","mcp-tools","mcp-call"];
 const browserVerbs = [
   "open","read","screenshot","click","fill","select","press","scroll",
   "goto","back","forward","reload","batch","dialog","console","net","eval",
-  "close","tabs","history","stop",
+  "show","hide","toggle","close","tabs","history","stop",
 ];
 const verbs = [...localVerbs,...appVerbs,...browserVerbs];
 if (!verbs.includes(args[0])) {
   console.log(
-    "tiller open URL | tabs | read TAB [--all] | screenshot TAB [--full] | click TAB REF | fill TAB REF TEXT | select TAB REF VALUE | press TAB KEY [REF] | scroll TAB TARGET | goto TAB URL | back TAB | forward TAB | reload TAB | batch TAB | dialog TAB accept|dismiss [TEXT] | console TAB [--errors] | net TAB [--failed] | eval TAB EXPR | close TAB | history | stop | apps [APP|TOOL] | app TOOL [--write] | flow [--write] | profile | exec -- COMMAND [ARG...] | ssh HOST [COMMAND] | api [curl options] URL | mcp | mcp-tools -- PROGRAM | mcp-call TOOL -- PROGRAM"
+    "tiller open URL | tabs | read TAB [--all] | screenshot TAB [--full] | click TAB REF | fill TAB REF TEXT | select TAB REF VALUE | press TAB KEY [REF] | scroll TAB TARGET | goto TAB URL | back TAB | forward TAB | reload TAB | batch TAB | dialog TAB accept|dismiss [TEXT] | console TAB [--errors] | net TAB [--failed] | eval TAB EXPR | show [TAB] | hide | toggle | close TAB | history | stop | install-desktop [--dir DIR] | apps [APP|TOOL] | app TOOL [--write] | flow [--write] | profile | exec -- COMMAND [ARG...] | ssh HOST [COMMAND] | api [curl options] URL | mcp | mcp-tools -- PROGRAM | mcp-call TOOL -- PROGRAM"
   );
   process.exit(args.length && !["help","--help"].includes(args[0]) ? 1 : 0);
 }
@@ -26,6 +26,7 @@ async function readStdin() {
 }
 async function run() {
   if (args[0] === "profile") return (await import("../src/terminal.ts")).profileBounds();
+  if (args[0] === "install-desktop") return (await import("../src/desktop.ts")).installDesktopCommand(args.slice(1));
   if (["exec","ssh","api"].includes(args[0])) {
     process.exitCode = (await import("../src/terminal.ts")).terminal(args[0], args.slice(1));
     return;

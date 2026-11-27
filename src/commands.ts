@@ -6,6 +6,12 @@ import { classify, CONTEXT_FUNCTION, decide } from "./guard.ts";
 import { diffSnapshots } from "./diff.ts";
 import { renderTree } from "./snapshot.ts";
 import type { Tab } from "./tab.ts";
+import {
+  SPECIAL_WORKSPACE,
+  hideBrowserWindows,
+  showBrowserWindow,
+  toggleBrowserWindow,
+} from "./window.ts";
 
 const KEY_CODES: Record<string, { key: string; code: string; keyCode: number; text?: string }> = {
   Enter: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
@@ -304,8 +310,50 @@ function readHistory(log: string) {
 export async function command(browser: Browser, args: string[]) {
   const [verb, id, arg2, arg3] = args;
   const log = join(browser.paths.logs, "actions.jsonl");
+  const recordBrowser = (outcome: string, tabId?: string) => appendFileSync(
+    log,
+    JSON.stringify({
+      time: new Date().toISOString(),
+      tab: tabId,
+      action: verb,
+      outcome,
+    }) + "\n",
+    { mode: 0o600 },
+  );
   if (verb === "tabs") return Array.from(browser.tabs.values(), (tab) => ({ tab: tab.id, title: tab.title, url: tab.url }));
   if (verb === "history") return readHistory(log);
+  if (verb === "show") {
+    if (browser.headless) {
+      throw Error("Cannot show window in headless mode (TILLER_HEADLESS=1). Restart Tiller without TILLER_HEADLESS.");
+    }
+    let selected: Tab | undefined;
+    if (id) {
+      selected = browser.tabs.get(id);
+      if (!selected) throw Error("Unknown tab. Use tiller tabs.");
+      await selected.session.send("Page.bringToFront");
+    }
+    const status = await showBrowserWindow(browser.launched?.process.pid, browser.windowClass);
+    recordBrowser("shown", selected?.id);
+    return selected
+      ? { ...status, tab: selected.id, url: selected.url, title: selected.title }
+      : status;
+  }
+  if (verb === "hide") {
+    if (browser.headless) {
+      return { visible: false, headless: true, workspace: SPECIAL_WORKSPACE };
+    }
+    const status = hideBrowserWindows(browser.launched?.process.pid, browser.windowClass);
+    recordBrowser("hidden");
+    return status;
+  }
+  if (verb === "toggle") {
+    if (browser.headless) {
+      throw Error("Cannot show window in headless mode (TILLER_HEADLESS=1). Restart Tiller without TILLER_HEADLESS.");
+    }
+    const status = await toggleBrowserWindow(browser.launched?.process.pid, browser.windowClass);
+    recordBrowser(status.visible ? "shown" : "hidden");
+    return status;
+  }
 
   let tab: Tab;
   if (verb === "open") {

@@ -11,14 +11,14 @@ import { execFileSync } from "node:child_process";
 
 test("MCP clients see a real browser tab and PNG through the shared daemon",async () => {
   const root = await mkdtemp(join(tmpdir(),"tiller-mcp-"));
-  const env = {...process.env,TILLER_HOME:root} as Record<string,string>;
+  const env = {...process.env,TILLER_HOME:root,TILLER_HEADLESS:"1"} as Record<string,string>;
   const site=createServer((_req,res)=>res.end("<title>MCP fixture</title><h1>Hello Tiller</h1><label>Name<input></label><button onclick=\"document.querySelector('h1').textContent='Hi ' + document.querySelector('input').value\">Go</button>"));
   await new Promise<void>(resolve=>site.listen(0,"127.0.0.1",resolve));
   const client=new Client({name:"tiller-verification",version:"1"});
   try {
     await client.connect(new StdioClientTransport({command:"./bin/tiller",args:["mcp"],env}));
     const toolNames=(await client.listTools()).tools.map(tool=>tool.name);
-    for (const expected of ["open","goto","read","click","fill","select","press","scroll","batch","dialog","console","net","eval","screenshot","close","tabs","apps","app_flow"]) {
+    for (const expected of ["open","goto","read","click","fill","select","press","scroll","batch","dialog","console","net","eval","screenshot","show","hide","close","tabs","apps","app_flow"]) {
       assert.ok(toolNames.includes(expected), "missing MCP tool: " + expected);
     }
     const opened=await client.callTool({name:"open",arguments:{url:`http://127.0.0.1:${(site.address() as AddressInfo).port}`}});

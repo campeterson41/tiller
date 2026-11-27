@@ -16,7 +16,7 @@ test("separate CLI clients share a tab, act by ref, see changes, and hold conseq
   });
   await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
   const cli = async (...args:string[]) => JSON.parse((await promisify(execFile)("./bin/tiller",args,{
-    env:{...process.env,TILLER_HOME:root},timeout:20000
+    env:{...process.env,TILLER_HOME:root,TILLER_HEADLESS:"1"},timeout:20000
   })).stdout);
   try {
     const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
@@ -72,7 +72,7 @@ test("supports trusted pointer clicks, batch actions, select, press, navigation,
   });
   await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
   const cli = async (...args:string[]) => JSON.parse((await promisify(execFile)("./bin/tiller",args,{
-    env:{...process.env,TILLER_HOME:root},timeout:20000
+    env:{...process.env,TILLER_HOME:root,TILLER_HEADLESS:"1"},timeout:20000
   })).stdout);
   try {
     const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
