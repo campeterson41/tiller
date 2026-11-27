@@ -18,6 +18,7 @@ Traditional browser automation tools were built for human-authored test suites, 
 Tiller keeps one Chromium daemon running on demand over a Unix socket and talks to Chrome DevTools Protocol directly over `--remote-debugging-pipe`:
 
 - **Hidden until needed, visible on demand:** Launches a real Chromium window silently in Hyprland's `special:tiller` workspace so background agent work never interrupts your screen or steals focus. Bring it onto the built-in laptop display anytime via `tiller show [TAB]`, `tiller toggle`, the MCP `show` tool, or the "Tiller" desktop app launcher, and send it back with `tiller hide`. Set `TILLER_HEADLESS=1` for pure headless operation.
+- **Ask the user on screen:** Pass `--message "..." [--wait 120]` to `tiller show TAB` (or `message` and `wait_seconds` to MCP `show`) to display an isolated, navigation-persistent banner with "Done", "I can't do this", and an optional note field, send a desktop notification (`notify-send`), and wait for the user to finish sign-in, 2FA, CAPTCHA, or approval flows. The banner is rendered inside a closed shadow root, communicates over an isolated CDP binding, and stays hidden from Tiller's outlines and diffs.
 - **Persistent signed-in profile:** Sign into websites once in Tiller's profile (`~/.local/share/tiller/profile`) and agents reuse those sessions automatically across tasks.
 - **Single-round-trip `batch` actions:** Chain up to 32 `fill`, `click`, `select`, `press`, `scroll`, `goto`, and `wait` steps in one call, settling and diffing once at the end.
 - **Compact semantic outlines and tiny diffs:** Numbered element references (`e1`, `e2`, ...) strip layout noise. After an action, Tiller returns only what changed instead of resending the entire page tree.
@@ -99,6 +100,12 @@ tiller open https://example.com
 # Bring Tiller onto the built-in laptop display for login, CAPTCHA, or review
 tiller show <TAB_ID>
 
+# Show the window with an on-screen prompt banner, notify the user, and wait up to 120s
+tiller show <TAB_ID> --message "Please sign in and complete 2FA." --wait 120
+
+# Check or keep waiting on an active prompt without re-notifying
+tiller ask-status <TAB_ID> --wait 120
+
 # Send the window back to special:tiller when done (or toggle visibility)
 tiller hide
 tiller toggle
@@ -141,8 +148,8 @@ An operator skill is included at [skill/tiller/SKILL.md](skill/tiller/SKILL.md) 
 - `bin/tiller`: Node 24+ native TypeScript CLI entry point.
 - `src/daemon.ts`, `src/client.ts`, `src/command-queue.ts`: On-demand `flock`-guarded Unix-socket daemon with per-tab concurrency, browser-level barriers, and automatic Chromium recovery if the window is closed.
 - `src/launch.ts`, `src/cdp.ts`, `src/browser.ts`, `src/tab.ts`: Direct CDP over `--remote-debugging-pipe` with network, console, dialog, and mutation-observer settle tracking.
-- `src/window.ts`, `src/desktop.ts`: Hyprland special-workspace placement (`show`, `hide`, `toggle`) and desktop launcher installation (`install-desktop`).
-- `src/snapshot.ts`, `src/diff.ts`, `src/guard.ts`, `src/commands.ts`: Semantic accessibility outline, incremental snapshot diffs, consequence guard, and tab/window actions.
+- `src/window.ts`, `src/desktop.ts`, `src/ask.ts`: Hyprland special-workspace placement (`show`, `hide`, `toggle`), desktop launcher installation (`install-desktop`), and on-page user prompt banner with `notify-send` alerts and wait handling.
+- `src/snapshot.ts`, `src/diff.ts`, `src/guard.ts`, `src/commands.ts`: Semantic accessibility outline (excluding Tiller's prompt banner), incremental snapshot diffs, consequence guard, and tab/window actions.
 - `src/mcp.ts`, `src/mcp-client.ts`, `src/apps.ts`, `src/app-client.ts`: Stdio MCP server/client and warm connected-app workflow runner.
 - `src/terminal.ts`, `src/profile-marker.ts`, `src/profile-tab.mjs`: Local CLI/SSH/HTTP helpers and fallback regular-Chromium task-window marker with 2-minute unclaimed auto-close.
 

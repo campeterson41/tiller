@@ -1,6 +1,6 @@
 {
   "name": "tiller",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "An agent-operated Chromium browser daemon, CLI, and MCP server: hidden until needed, with compact semantic outlines, incremental diffs, single-round-trip batch actions, and on-demand window visibility.",
   "type": "module",
   "license": "MIT",

@@ -90,6 +90,7 @@ export interface ElementContext {
 export const CONTEXT_FUNCTION = `function() {
   const el = this.nodeType === 1 ? this : this.parentElement;
   if (!el) return null;
+  if (el.localName === 'tiller-ask-banner' || el.closest('tiller-ask-banner')) return null;
   const text = (s) => (s || '').replace(/\\s+/g, ' ').trim().slice(0, 140);
   const control = el.closest('button, a[href], input, select, textarea, [role=button], [role=link], [role=menuitem], summary') || el;
   const form = control.form || control.closest('form');

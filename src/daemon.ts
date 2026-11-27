@@ -1,9 +1,10 @@
 import { createServer } from "node:net";
 import { unlinkSync } from "node:fs";
 import { resolvePaths, ensureDirs } from "./paths.ts";
+import { PendingWait } from "./ask.ts";
 import { Browser } from "./browser.ts";
 import { CommandQueue } from "./command-queue.ts";
-import { command } from "./commands.ts";
+import { dispatchCommand } from "./commands.ts";
 import { SPECIAL_WORKSPACE } from "./window.ts";
 
 // The CLI owns the lifetime lock before starting this process.
@@ -36,27 +37,59 @@ const server = createServer({allowHalfOpen:true}, socket => {
     try {
       const args: unknown = JSON.parse(data);
       if (!Array.isArray(args) || !args.every(arg => typeof arg === "string")) throw Error("Expected command arguments");
-      await queue.run(args, async () => {
+      let deferred: PendingWait | undefined;
+      let result: unknown;
+      let handled = false;
+      const runInPhase = async () => {
         if (args[0] === "stop") {
+          handled = true;
           await new Promise<void>(resolve => socket.end(JSON.stringify({result:{stopped:true}}), () => resolve()));
           await shutdown();
           return;
         }
         if (args[0] === "hide" && !browser.isAlive()) {
+          handled = true;
           socket.end(JSON.stringify({result:{visible:false,workspace:SPECIAL_WORKSPACE,running:false}}));
           return;
         }
         if (args[0] === "tabs" && !browser.isAlive()) {
+          handled = true;
           socket.end(JSON.stringify({result:[]}));
+          return;
+        }
+        if (args[0] === "ask-status" && !browser.isAlive()) {
+          const out = await dispatchCommand(browser, args);
+          if (out instanceof PendingWait) deferred = out;
+          else result = out;
           return;
         }
         if (args[0] !== "history") {
           await browser.ensureStarted();
         }
-        const result = await command(browser,args);
-        socket.end(JSON.stringify({result}));
-      });
-    } catch (error) { socket.end(JSON.stringify({error:String(error)})); }
+        const out = await dispatchCommand(browser, args);
+        if (out instanceof PendingWait) deferred = out;
+        else result = out;
+      };
+      if (args[0] === "ask-status") {
+        await runInPhase();
+      } else {
+        await queue.run(args, runInPhase);
+      }
+      if (handled) return;
+      if (deferred) {
+        const ac = new AbortController();
+        const onClose = () => ac.abort();
+        socket.once("close", onClose);
+        try {
+          result = await deferred.run(ac.signal);
+        } finally {
+          socket.off("close", onClose);
+        }
+      }
+      if (!socket.writableEnded) socket.end(JSON.stringify({result}));
+    } catch (error) {
+      if (!socket.writableEnded) socket.end(JSON.stringify({error:String(error)}));
+    }
   });
 });
 let stopping = false;

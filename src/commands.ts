@@ -1,6 +1,14 @@
 import { appendFileSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  MAX_WAIT_SECONDS,
+  PendingWait,
+  parseAskStatusArgs,
+  parseShowArgs,
+  sendDesktopNotification,
+  type AskRecord,
+} from "./ask.ts";
 import type { Browser } from "./browser.ts";
 import { classify, CONTEXT_FUNCTION, decide } from "./guard.ts";
 import { diffSnapshots } from "./diff.ts";
@@ -307,7 +315,17 @@ function readHistory(log: string) {
   return out;
 }
 
-export async function command(browser: Browser, args: string[]) {
+function formatAskSummary(ask: AskRecord) {
+  return {
+    id: ask.id,
+    status: ask.status,
+    message: ask.message,
+    ...(ask.status === "done" || ask.status === "cant" || ask.status === "closed" ? { response: ask.status } : {}),
+    ...(ask.reply ? { reply: ask.reply } : {}),
+  };
+}
+
+export async function dispatchCommand(browser: Browser, args: string[]): Promise<unknown> {
   const [verb, id, arg2, arg3] = args;
   const log = join(browser.paths.logs, "actions.jsonl");
   const recordBrowser = (outcome: string, tabId?: string) => appendFileSync(
@@ -322,21 +340,118 @@ export async function command(browser: Browser, args: string[]) {
   );
   if (verb === "tabs") return Array.from(browser.tabs.values(), (tab) => ({ tab: tab.id, title: tab.title, url: tab.url }));
   if (verb === "history") return readHistory(log);
+  if (verb === "ask-status") {
+    const parsed = parseAskStatusArgs(args);
+    const tab = browser.tabs.get(parsed.tab);
+    if (!tab) {
+      const closed = browser.lastClosedAsk.get(parsed.tab);
+      if (closed) {
+        return {
+          tab: parsed.tab,
+          status: closed.response,
+          response: closed.response,
+          ...(closed.reply ? { reply: closed.reply } : {}),
+          url: closed.url,
+          title: closed.title,
+        };
+      }
+      throw Error("Unknown tab. Use tiller tabs.");
+    }
+    if (parsed.clear) {
+      await tab.cancelAsk();
+      await tab.refreshTitle();
+      recordBrowser("ask-cleared", tab.id);
+      return { tab: tab.id, status: "cleared", url: tab.url, title: tab.title };
+    }
+    const active = tab.ask;
+    if (!active) {
+      await tab.refreshTitle();
+      return { tab: tab.id, status: "none", url: tab.url, title: tab.title };
+    }
+    if (active.status !== "pending") {
+      await tab.refreshTitle();
+      return {
+        tab: tab.id,
+        status: active.status,
+        response: active.status,
+        ...(active.reply ? { reply: active.reply } : {}),
+        url: tab.url,
+        title: tab.title,
+      };
+    }
+    if (parsed.waitSeconds !== undefined && parsed.waitSeconds > 0) {
+      const askId = active.id;
+      const waitMs = parsed.waitSeconds * 1000;
+      const capped = parsed.requestedWaitSeconds !== undefined && parsed.requestedWaitSeconds > MAX_WAIT_SECONDS;
+      return new PendingWait(async (signal) => {
+        const waited = await tab.waitForAsk(askId, waitMs, signal);
+        return {
+          tab: tab.id,
+          ...waited,
+          ...(waited.response === "timeout" && capped ? { cappedSeconds: MAX_WAIT_SECONDS } : {}),
+        };
+      });
+    }
+    await tab.refreshTitle();
+    return {
+      tab: tab.id,
+      status: "pending",
+      message: active.message,
+      url: tab.url,
+      title: tab.title,
+    };
+  }
   if (verb === "show") {
+    const parsed = parseShowArgs(args);
     if (browser.headless) {
       throw Error("Cannot show window in headless mode (TILLER_HEADLESS=1). Restart Tiller without TILLER_HEADLESS.");
     }
     let selected: Tab | undefined;
-    if (id) {
-      selected = browser.tabs.get(id);
+    if (parsed.tab) {
+      selected = browser.tabs.get(parsed.tab);
       if (!selected) throw Error("Unknown tab. Use tiller tabs.");
       await selected.session.send("Page.bringToFront");
     }
+    if (parsed.message !== undefined) {
+      await selected!.startAsk(parsed.message);
+    }
     const status = await showBrowserWindow(browser.launched?.process.pid, browser.windowClass);
-    recordBrowser("shown", selected?.id);
-    return selected
-      ? { ...status, tab: selected.id, url: selected.url, title: selected.title }
-      : status;
+    if (parsed.message !== undefined) {
+      sendDesktopNotification(parsed.message);
+      recordBrowser("asked", selected!.id);
+    } else {
+      recordBrowser("shown", selected?.id);
+    }
+    if (parsed.waitSeconds !== undefined) {
+      const targetTab = selected!;
+      const active = targetTab.ask;
+      if (!active) {
+        throw Error("No active prompt on this tab. Pass --message to show one.");
+      }
+      const askId = active.id;
+      const waitMs = parsed.waitSeconds * 1000;
+      const capped = parsed.requestedWaitSeconds !== undefined && parsed.requestedWaitSeconds > MAX_WAIT_SECONDS;
+      return new PendingWait(async (signal) => {
+        const waited = await targetTab.waitForAsk(askId, waitMs, signal);
+        return {
+          ...status,
+          tab: targetTab.id,
+          ...waited,
+          ...(waited.response === "timeout" && capped ? { cappedSeconds: MAX_WAIT_SECONDS } : {}),
+        };
+      });
+    }
+    if (selected) {
+      await selected.refreshTitle();
+      return {
+        ...status,
+        tab: selected.id,
+        url: selected.url,
+        title: selected.title,
+        ...(selected.ask ? { status: selected.ask.status, ask: formatAskSummary(selected.ask) } : {}),
+      };
+    }
+    return status;
   }
   if (verb === "hide") {
     if (browser.headless) {
@@ -564,4 +679,10 @@ export async function command(browser: Browser, args: string[]) {
     ...content,
     events: tab.takeEvents(),
   };
+}
+
+export async function command(browser: Browser, args: string[]): Promise<any> {
+  const out = await dispatchCommand(browser, args);
+  if (out instanceof PendingWait) return out.run();
+  return out;
 }

@@ -1,6 +1,15 @@
 // One browser tab: tracks what the page is doing so Tiller knows when it
 // has settled, and reads it into snapshots.
 
+import {
+  ASK_BINDING,
+  ASK_WORLD,
+  REMOVE_BANNER_SOURCE,
+  buildBannerScript,
+  parseBindingPayload,
+  type AskRecord,
+  type AskResult,
+} from "./ask.ts";
 import type { Cdp, CdpSession } from "./cdp.ts";
 import { buildSnapshot, RefTable, type AxNode, type FrameAx, type Snapshot } from "./snapshot.ts";
 
@@ -103,6 +112,9 @@ export class Tab {
   dialog: DialogInfo | null = null;
   #dialogWaiters: (() => void)[] = [];
   #dialogTimer: NodeJS.Timeout | undefined;
+  ask: AskRecord | null = null;
+  #bannerInjected = false;
+  #askWaiters = new Set<(result: AskResult) => void>();
 
   lastActivity = 0;
   loading = false;
@@ -141,6 +153,7 @@ export class Tab {
       s.send("Page.setLifecycleEventsEnabled", { enabled: true }),
       s.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
       s.send("Runtime.addBinding", { name: "__tillerPing", executionContextName: "tiller" }),
+      s.send("Runtime.addBinding", { name: ASK_BINDING, executionContextName: ASK_WORLD }),
       s.send("Page.addScriptToEvaluateOnNewDocument", { source: OBSERVER_SOURCE, worldName: "tiller", runImmediately: true }),
       s.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "iframe" }] }),
     ];
@@ -200,6 +213,7 @@ export class Tab {
   #wire(s: CdpSession, main: boolean): void {
     s.on("Runtime.bindingCalled", (p) => {
       if (p.name === "__tillerPing") this.#touch();
+      else if (main && p.name === ASK_BINDING) this.#onAskBinding(p.payload);
     });
     s.on("Network.requestWillBeSent", (p) => {
       const url: string = p.request?.url ?? "";
@@ -484,16 +498,211 @@ export class Tab {
     return { sid: session.id, nodes, frames };
   }
 
+  async evalInTillerWorld(expression: string, returnByValue = true): Promise<any> {
+    if (this.closed) return undefined;
+    const { executionContextId } = await this.session.send("Page.createIsolatedWorld", {
+      frameId: this.mainFrameId,
+      worldName: ASK_WORLD,
+    });
+    return this.session.send("Runtime.evaluate", {
+      contextId: executionContextId,
+      expression,
+      returnByValue,
+    });
+  }
+
+  async refreshTitle(): Promise<string> {
+    if (this.closed) return this.title;
+    try {
+      const reply = await this.session.send("Runtime.evaluate", {
+        expression: "document.title",
+        returnByValue: true,
+      });
+      if (typeof reply?.result?.value === "string") {
+        this.title = reply.result.value;
+      }
+    } catch {
+      /* keep last known title */
+    }
+    return this.title;
+  }
+
+  #resolveAskWaiters(result: AskResult): void {
+    for (const wake of [...this.#askWaiters]) {
+      this.#askWaiters.delete(wake);
+      wake(result);
+    }
+  }
+
+  async startAsk(message: string): Promise<AskRecord> {
+    if (this.closed) throw new Error("Tab is closed");
+    if (this.ask?.status === "pending") {
+      this.#resolveAskWaiters({ response: "closed", url: this.url, title: this.title });
+    }
+    await this.clearAskBanner();
+    const id = crypto.randomUUID();
+    const record: AskRecord = {
+      id,
+      message,
+      status: "pending",
+      createdAt: Date.now(),
+    };
+    this.ask = record;
+    this.#bannerInjected = true;
+    const source = buildBannerScript(id, message);
+    const added = await this.session.send("Page.addScriptToEvaluateOnNewDocument", {
+      source,
+      worldName: ASK_WORLD,
+      runImmediately: true,
+    });
+    record.scriptId = added?.identifier;
+    // Ensure the banner is mounted immediately on the current document even if
+    // runImmediately was skipped by an existing isolated world.
+    await this.evalInTillerWorld(source, true).catch(() => undefined);
+    return record;
+  }
+
+  async clearAskBanner(): Promise<void> {
+    const scriptId = this.ask?.scriptId;
+    if (this.ask) this.ask.scriptId = undefined;
+    if (scriptId && !this.closed) {
+      await this.session
+        .send("Page.removeScriptToEvaluateOnNewDocument", { identifier: scriptId })
+        .catch(() => undefined);
+    }
+    if (!this.closed && this.#bannerInjected) {
+      await this.evalInTillerWorld(REMOVE_BANNER_SOURCE, true).catch(() => undefined);
+    }
+    this.#bannerInjected = false;
+  }
+
+  async cancelAsk(): Promise<void> {
+    if (this.ask?.status === "pending") {
+      this.ask.status = "closed";
+      this.ask.resolvedAt = Date.now();
+      this.#resolveAskWaiters({ response: "closed", url: this.url, title: this.title });
+    }
+    await this.clearAskBanner();
+    this.ask = null;
+  }
+
+  #onAskBinding(payload: unknown): void {
+    const active = this.ask;
+    if (!active || active.status !== "pending") return;
+    const parsed = parseBindingPayload(payload, active.id);
+    if (!parsed) return;
+    active.status = parsed.response;
+    active.reply = parsed.reply;
+    active.resolvedAt = Date.now();
+    void this.#finishAsk(active, parsed);
+  }
+
+  async #finishAsk(active: AskRecord, parsed: { response: "done" | "cant"; reply?: string }): Promise<void> {
+    await this.clearAskBanner().catch(() => undefined);
+    await this.refreshTitle().catch(() => undefined);
+    const result: AskResult = {
+      response: parsed.response,
+      ...(parsed.reply ? { reply: parsed.reply } : {}),
+      url: this.url,
+      title: this.title,
+    };
+    if (this.ask === active) {
+      this.#resolveAskWaiters(result);
+    }
+  }
+
+  onClosed(): AskResult | undefined {
+    const active = this.ask;
+    this.#bannerInjected = false;
+    if (!active) return undefined;
+    if (active.status === "pending") {
+      active.status = "closed";
+      active.resolvedAt = Date.now();
+    }
+    const result: AskResult = {
+      response: active.status === "done" || active.status === "cant" ? active.status : "closed",
+      ...(active.reply ? { reply: active.reply } : {}),
+      url: this.url,
+      title: this.title,
+    };
+    this.#resolveAskWaiters(result);
+    return result;
+  }
+
+  async waitForAsk(askId: string, waitMs: number, signal?: AbortSignal): Promise<AskResult> {
+    const active = this.ask;
+    if (!active || active.id !== askId) {
+      return { response: "closed", url: this.url, title: this.title };
+    }
+    if (active.status !== "pending") {
+      await this.refreshTitle().catch(() => undefined);
+      return {
+        response: active.status,
+        ...(active.reply ? { reply: active.reply } : {}),
+        url: this.url,
+        title: this.title,
+      };
+    }
+    if (this.closed) {
+      return { response: "closed", url: this.url, title: this.title };
+    }
+    if (waitMs <= 0) {
+      await this.refreshTitle().catch(() => undefined);
+      return { response: "timeout", url: this.url, title: this.title };
+    }
+    if (signal?.aborted) {
+      return { response: "timeout", url: this.url, title: this.title };
+    }
+    return new Promise<AskResult>((resolve) => {
+      let settled = false;
+      const done = (result: AskResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.#askWaiters.delete(onResolve);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(result);
+      };
+      const onResolve = (result: AskResult) => done(result);
+      const onAbort = () => done({ response: "timeout", url: this.url, title: this.title });
+      const timer = setTimeout(async () => {
+        await this.refreshTitle().catch(() => undefined);
+        done({ response: "timeout", url: this.url, title: this.title });
+      }, waitMs);
+      this.#askWaiters.add(onResolve);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  async #bannerBackendNodeId(): Promise<number | undefined> {
+    if (!this.#bannerInjected || this.closed) return undefined;
+    try {
+      const reply = await this.evalInTillerWorld("globalThis.__tillerBanner?.host ?? null", false);
+      const objectId: string | undefined = reply?.result?.objectId;
+      if (!objectId) return undefined;
+      try {
+        const described = await this.session.send("DOM.describeNode", { objectId });
+        return described?.node?.backendNodeId;
+      } finally {
+        void this.session.send("Runtime.releaseObject", { objectId }).catch(() => undefined);
+      }
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Read the page now. */
   async snapshot(): Promise<Snapshot> {
     // Clear the flag first: a mutation during the read must leave it dirty.
     this.dirty = false;
-    const [frame, titleResult] = await Promise.all([
+    const [frame, titleResult, bannerNodeId] = await Promise.all([
       this.#collectFrame(this.session, undefined, 0),
       this.session.send("Runtime.evaluate", { expression: "document.title", returnByValue: true }).catch(() => undefined),
+      this.#bannerBackendNodeId(),
     ]);
     this.title = String(titleResult?.result?.value ?? this.title ?? "");
-    const snapshot = buildSnapshot(frame, this.refs, { url: this.url, title: this.title });
+    const hidden = bannerNodeId ? new Set([`${this.session.id}:${bannerNodeId}`]) : undefined;
+    const snapshot = buildSnapshot(frame, this.refs, { url: this.url, title: this.title, hidden });
     this.current = snapshot;
     return snapshot;
   }

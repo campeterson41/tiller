@@ -2,6 +2,7 @@
 
 import { existsSync, renameSync } from "node:fs";
 import { basename, join } from "node:path";
+import type { AskResult } from "./ask.ts";
 import type { Cdp } from "./cdp.ts";
 import { levelFor, loadPolicy, readOnlyUrlPatterns, type Policy } from "./guard.ts";
 import { launchChromium, type Launched, type LaunchOptions } from "./launch.ts";
@@ -30,6 +31,7 @@ export class Browser implements TabHost {
   headless = false;
   windowClass = DEFAULT_WINDOW_CLASS;
   tabs = new Map<string, Tab>();
+  lastClosedAsk = new Map<string, AskResult>();
   #byTarget = new Map<string, Tab>();
   #bySession = new Map<string, Tab>();
   #awaiting = new Map<string, AwaitingTab>();
@@ -112,12 +114,24 @@ export class Browser implements TabHost {
     });
   }
 
+  #recordClosedAsk(tab: Tab, result: AskResult | undefined): void {
+    if (!result) return;
+    this.lastClosedAsk.set(tab.id, result);
+    if (this.lastClosedAsk.size > 50) {
+      const oldest = this.lastClosedAsk.keys().next().value;
+      if (oldest) this.lastClosedAsk.delete(oldest);
+    }
+  }
+
   #clearRuntimeState(): void {
     for (const waiter of this.#awaiting.values()) {
       waiter.reject(new Error("Browser exited before tab setup finished"));
     }
     this.#awaiting.clear();
-    for (const tab of this.tabs.values()) tab.closed = true;
+    for (const tab of this.tabs.values()) {
+      tab.closed = true;
+      this.#recordClosedAsk(tab, tab.onClosed());
+    }
     this.tabs.clear();
     this.#byTarget.clear();
     this.#bySession.clear();
@@ -247,6 +261,7 @@ export class Browser implements TabHost {
   #forget(tab: Tab): void {
     if (tab.closed) return;
     tab.closed = true;
+    this.#recordClosedAsk(tab, tab.onClosed());
     this.tabs.delete(tab.id);
     this.#byTarget.delete(tab.targetId);
     this.cdp.dropSession(tab.session.id);

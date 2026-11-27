@@ -17,10 +17,14 @@ test("MCP clients see a real browser tab and PNG through the shared daemon",asyn
   const client=new Client({name:"tiller-verification",version:"1"});
   try {
     await client.connect(new StdioClientTransport({command:"./bin/tiller",args:["mcp"],env}));
-    const toolNames=(await client.listTools()).tools.map(tool=>tool.name);
+    const tools=(await client.listTools()).tools;
+    const toolNames=tools.map(tool=>tool.name);
     for (const expected of ["open","goto","read","click","fill","select","press","scroll","batch","dialog","console","net","eval","screenshot","show","hide","close","tabs","apps","app_flow"]) {
       assert.ok(toolNames.includes(expected), "missing MCP tool: " + expected);
     }
+    const showTool=tools.find(tool=>tool.name==="show");
+    assert.ok(showTool?.inputSchema?.properties?.message, "show tool missing message property");
+    assert.ok(showTool?.inputSchema?.properties?.wait_seconds, "show tool missing wait_seconds property");
     const opened=await client.callTool({name:"open",arguments:{url:`http://127.0.0.1:${(site.address() as AddressInfo).port}`}});
     const [{text}] = opened.content as Array<{text:string}>;
     const page=JSON.parse(text);

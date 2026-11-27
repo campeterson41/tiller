@@ -6,7 +6,7 @@ import { browserCommand } from "./client.ts";
 import { appCommand, closeSharedAppClient } from "./apps.ts";
 
 export async function serve() {
-  const server = new McpServer({ name: "tiller", version: "0.4.0" });
+  const server = new McpServer({ name: "tiller", version: "0.5.0" });
   const tab = z.string().describe("Tiller tab ID from open or tabs");
   const ref = z.string().describe("Element reference from the latest outline");
   const text = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
@@ -124,9 +124,29 @@ export async function serve() {
   }, async () => text(await browserCommand(["tabs"])));
 
   server.registerTool("show", {
-    description: "Bring Tiller's browser window onto the built-in laptop display and focus it, optionally activating a specific tab first. Use when the user needs to sign in, solve a CAPTCHA, watch, or approve a held pay/send/delete action.",
-    inputSchema: { tab: tab.optional() },
-  }, async ({ tab }) => text(await browserCommand(tab ? ["show", tab] : ["show"])));
+    description:
+      "Bring Tiller's browser window onto the built-in laptop display and focus it, optionally activating a tab, showing an on-page prompt banner (message) with a desktop notification, and waiting for the user to click Done or I can't do this (wait_seconds, capped at 120s per call; loop shorter waits for longer flows). Omit message with tab and wait_seconds to check or continue waiting on an existing prompt without re-notifying.",
+    inputSchema: {
+      tab: tab.optional(),
+      message: z.string().min(1).max(500).optional().describe("Short plain-text instruction shown to the user in the on-page Tiller banner."),
+      wait_seconds: z.number().min(0).optional().describe("Seconds to wait for the user's response (capped at 120s). Pass 0 without message to check status immediately."),
+    },
+  }, async ({ tab, message, wait_seconds }) => {
+    if (message !== undefined) {
+      if (!tab) throw Error("Provide tab when passing message");
+      const cmd = ["show", tab, "--message", message];
+      if (wait_seconds !== undefined) cmd.push("--wait", String(wait_seconds));
+      return text(await browserCommand(cmd));
+    }
+    if (wait_seconds !== undefined) {
+      if (!tab) throw Error("Provide tab when passing wait_seconds");
+      const cmd = wait_seconds > 0
+        ? ["ask-status", tab, "--wait", String(wait_seconds)]
+        : ["ask-status", tab];
+      return text(await browserCommand(cmd));
+    }
+    return text(await browserCommand(tab ? ["show", tab] : ["show"]));
+  });
 
   server.registerTool("hide", {
     description: "Move Tiller's browser window back to its hidden workspace (special:tiller). Call when the user no longer needs to see the window.",
