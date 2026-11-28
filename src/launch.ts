@@ -26,15 +26,31 @@ export interface Launched {
   windowClass: string;
 }
 
-export function findChromium(env: NodeJS.ProcessEnv = process.env): string {
+const MACOS_CHROMIUM_CANDIDATES = [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+];
+
+export function findChromium(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  exists: (path: string) => boolean = existsSync,
+): string {
   if (env.TILLER_CHROMIUM) return env.TILLER_CHROMIUM;
   // Prefer a user-managed wrapper when present (for custom graphics/driver flags).
   const wrapper = join(homedir(), ".local/bin/chromium");
-  if (existsSync(wrapper)) return wrapper;
+  if (exists(wrapper)) return wrapper;
   const candidates = ["chromium", "chromium-browser", "google-chrome-stable", "google-chrome"];
   for (const dir of (env.PATH ?? "").split(":")) {
     for (const name of candidates) {
-      if (dir && existsSync(join(dir, name))) return join(dir, name);
+      if (dir && exists(join(dir, name))) return join(dir, name);
+    }
+  }
+  if (platform === "darwin") {
+    for (const appBinary of MACOS_CHROMIUM_CANDIDATES) {
+      if (exists(appBinary)) return appBinary;
     }
   }
   throw new Error("No Chromium found. Set TILLER_CHROMIUM to the browser binary.");

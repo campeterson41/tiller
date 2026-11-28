@@ -22,6 +22,16 @@ export function daemonLaunch(argv: string[], env: NodeJS.ProcessEnv = process.en
     `--unit=tiller-daemon-${process.pid}-${Date.now()}`,"--description=Tiller browser daemon","--",...argv];
 }
 
+export function daemonArgv(
+  daemonPath: string,
+  lockPath: string,
+  env: NodeJS.ProcessEnv = process.env,
+  execPath: string = process.execPath,
+): string[] {
+  if (onPath("flock", env)) return ["flock", "-n", "-F", lockPath, execPath, daemonPath];
+  return [execPath, daemonPath, "--self-lock", lockPath];
+}
+
 function onPath(name: string, env: NodeJS.ProcessEnv): boolean {
   return (env.PATH ?? "").split(":").some(dir => dir && existsSync(join(dir,name)));
 }
@@ -41,7 +51,7 @@ export async function browserCommand(args: string[]) {
     ensureDirs(paths);
     const log = openSync(paths.daemonLog,"a",0o600);
     const daemon = fileURLToPath(new URL("./daemon.ts",import.meta.url));
-    const argv = ["flock","-n","-F",join(paths.run,"daemon.lock"),process.execPath,daemon];
+    const argv = daemonArgv(daemon, join(paths.run,"daemon.lock"));
     const launch = daemonLaunch(argv);
     let scopeFailed = false;
     const start = (cmd: string[]) => {

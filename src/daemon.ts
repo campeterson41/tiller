@@ -1,5 +1,5 @@
 import { createServer } from "node:net";
-import { unlinkSync } from "node:fs";
+import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
 import { resolvePaths, ensureDirs } from "./paths.ts";
 import { PendingWait } from "./ask.ts";
 import { Browser } from "./browser.ts";
@@ -7,10 +7,50 @@ import { CommandQueue } from "./command-queue.ts";
 import { dispatchCommand } from "./commands.ts";
 import { SPECIAL_WORKSPACE } from "./window.ts";
 
-// The CLI owns the lifetime lock before starting this process.
+// The CLI owns the lifetime lock (via flock on Linux, or --self-lock where flock is absent).
 process.umask(0o077);
 const paths = resolvePaths();
 ensureDirs(paths);
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function acquireSelfLock(lockPath: string): () => void {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(lockPath, "wx", 0o600);
+      writeSync(fd, `${process.pid}\n`);
+      closeSync(fd);
+      return () => {
+        try {
+          const current = Number(readFileSync(lockPath, "utf8").trim());
+          if (current === process.pid) unlinkSync(lockPath);
+        } catch {}
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      let existingPid = NaN;
+      try { existingPid = Number(readFileSync(lockPath, "utf8").trim()); } catch {}
+      if (isPidAlive(existingPid)) process.exit(0);
+      try { unlinkSync(lockPath); } catch {}
+    }
+  }
+  process.exit(0);
+}
+
+const selfLockIdx = process.argv.indexOf("--self-lock");
+const releaseSelfLock = selfLockIdx >= 0 && process.argv[selfLockIdx + 1]
+  ? acquireSelfLock(process.argv[selfLockIdx + 1])
+  : () => {};
+process.once("exit", releaseSelfLock);
+
 const browser = new Browser(paths);
 await browser.start();
 browser.onExit = () => {
@@ -99,6 +139,7 @@ async function shutdown() {
   server.close();
   await browser.stop();
   try { unlinkSync(paths.socket); } catch {}
+  releaseSelfLock();
   process.exit(0);
 }
 try { unlinkSync(paths.socket); } catch (error) {

@@ -24,6 +24,8 @@ import {
   type HyprMonitor,
 } from "../src/window.ts";
 import { installDesktopEntry, renderDesktopEntry } from "../src/desktop.ts";
+import { findChromium } from "../src/launch.ts";
+import { daemonArgv } from "../src/client.ts";
 import {
   DEFAULT_AUTOCLOSE_MS,
   closeIfUnclaimed,
@@ -314,4 +316,26 @@ test("headless daemon reports clear show/hide behavior and stays healthy across 
       await rm(root, { recursive: true, force: true });
     }
   }
+});
+
+test("findChromium supports macOS app bundles and daemonArgv falls back when flock is absent", () => {
+  const macChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  assert.equal(
+    findChromium({ PATH: "" }, "darwin", (p) => p === macChrome),
+    macChrome,
+  );
+  assert.equal(
+    findChromium({ TILLER_CHROMIUM: "/custom/chrome", PATH: "" }, "darwin", () => false),
+    "/custom/chrome",
+  );
+  assert.throws(
+    () => findChromium({ PATH: "" }, "linux", () => false),
+    /No Chromium found/,
+  );
+
+  const withoutFlock = daemonArgv("/app/daemon.ts", "/tmp/daemon.lock", { PATH: "" }, "/usr/bin/node");
+  assert.deepEqual(withoutFlock, ["/usr/bin/node", "/app/daemon.ts", "--self-lock", "/tmp/daemon.lock"]);
+
+  const withFlock = daemonArgv("/app/daemon.ts", "/tmp/daemon.lock", process.env, "/usr/bin/node");
+  assert.equal(withFlock[0], "flock");
 });
