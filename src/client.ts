@@ -27,13 +27,14 @@ export function daemonArgv(
   lockPath: string,
   env: NodeJS.ProcessEnv = process.env,
   execPath: string = process.execPath,
+  exists: (path: string) => boolean = existsSync,
 ): string[] {
-  if (onPath("flock", env)) return ["flock", "-n", "-F", lockPath, execPath, daemonPath];
+  if (onPath("flock", env, exists)) return ["flock", "-n", "-F", lockPath, execPath, daemonPath];
   return [execPath, daemonPath, "--self-lock", lockPath];
 }
 
-function onPath(name: string, env: NodeJS.ProcessEnv): boolean {
-  return (env.PATH ?? "").split(":").some(dir => dir && existsSync(join(dir,name)));
+function onPath(name: string, env: NodeJS.ProcessEnv, exists: (path: string) => boolean = existsSync): boolean {
+  return (env.PATH ?? "").split(":").some(dir => dir && exists(join(dir,name)));
 }
 
 function connect() {

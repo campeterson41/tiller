@@ -333,9 +333,9 @@ test("findChromium supports macOS app bundles and daemonArgv falls back when flo
     /No Chromium found/,
   );
 
-  const withoutFlock = daemonArgv("/app/daemon.ts", "/tmp/daemon.lock", { PATH: "" }, "/usr/bin/node");
+  const withoutFlock = daemonArgv("/app/daemon.ts", "/tmp/daemon.lock", { PATH: "" }, "/usr/bin/node", () => false);
   assert.deepEqual(withoutFlock, ["/usr/bin/node", "/app/daemon.ts", "--self-lock", "/tmp/daemon.lock"]);
 
-  const withFlock = daemonArgv("/app/daemon.ts", "/tmp/daemon.lock", process.env, "/usr/bin/node");
-  assert.equal(withFlock[0], "flock");
+  const withFlock = daemonArgv("/app/daemon.ts", "/tmp/daemon.lock", { PATH: "/usr/bin" }, "/usr/bin/node", (p) => p === "/usr/bin/flock");
+  assert.deepEqual(withFlock, ["flock", "-n", "-F", "/tmp/daemon.lock", "/usr/bin/node", "/app/daemon.ts"]);
 });

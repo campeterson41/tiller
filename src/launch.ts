@@ -102,6 +102,9 @@ export async function launchChromium(paths: Paths, options: LaunchOptions = {}):
   ];
   if (headed) flags.push(`--class=${windowClass}`);
   else flags.push("--headless=new");
+  if (process.platform === "darwin") {
+    flags.push("--use-mock-keychain", "--password-store=basic");
+  }
   // Software compositing keeps the discrete GPU asleep and stays out of the
   // way of the user's interactive browser.
   if (!options.gpu) flags.push("--disable-gpu");
