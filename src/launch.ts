@@ -72,6 +72,10 @@ function extensionFlags(env: NodeJS.ProcessEnv): string[] {
   return ["--disable-extensions"];
 }
 
+export function gpuEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !["0", "false", "off", "no"].includes((env.TILLER_GPU ?? "").trim().toLowerCase());
+}
+
 export async function launchChromium(paths: Paths, options: LaunchOptions = {}): Promise<Launched> {
   const binary = findChromium();
   const headed = options.headed ?? !isHeadlessEnv();
@@ -93,6 +97,9 @@ export async function launchChromium(paths: Paths, options: LaunchOptions = {}):
     "--disable-prompt-on-repost",
     "--disable-hang-monitor",
     "--no-pings",
+    // Don't report navigator.webdriver = true. Tiller drives the user's own
+    // accounts, and sites treat that flag as a bot signal and block sign-in.
+    "--disable-blink-features=AutomationControlled",
     // Keep background tabs running at full speed: many agents share one browser.
     "--disable-background-timer-throttling",
     "--disable-backgrounding-occluded-windows",
@@ -105,9 +112,10 @@ export async function launchChromium(paths: Paths, options: LaunchOptions = {}):
   if (process.platform === "darwin") {
     flags.push("--use-mock-keychain", "--password-store=basic");
   }
-  // Software compositing keeps the discrete GPU asleep and stays out of the
-  // way of the user's interactive browser.
-  if (!options.gpu) flags.push("--disable-gpu");
+  // GPU is on by default so pages get WebGL like a normal browser (sites treat
+  // a missing WebGL as a bot signal). On the Dell, ~/.local/bin/chromium pins
+  // Mesa (Intel) GL, so the discrete GPU stays asleep. TILLER_GPU=0 turns it off.
+  if (!(options.gpu ?? gpuEnabled())) flags.push("--disable-gpu");
   if (options.extraFlags) flags.push(...options.extraFlags);
   flags.push("about:blank");
 
