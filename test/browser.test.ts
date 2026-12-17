@@ -12,7 +12,7 @@ test("separate CLI clients share a tab, act by ref, see changes, and hold conseq
   const root = await mkdtemp(join(tmpdir(),"tiller-cli-"));
   const server = createServer((_req,res) => {
     res.setHeader("Content-Type","text/html");
-    res.end('<title>Fixture</title><label>Filter<input></label><button onclick="document.querySelector(\'output\').textContent=\'Filtered\'">Apply</button><output>Ready</output><button onclick="document.title=\'Sent\'">Send</button>');
+    res.end('<title>Fixture</title><label>Filter<input></label><button onclick="document.querySelector(\'output\').textContent=\'Filtered\'">Apply</button><output>Ready</output><button onclick="document.title=\'Sent\'">Send</button><button onclick="document.title=\'Deleted\'">Delete</button>');
   });
   await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
   const cli = async (...args:string[]) => JSON.parse((await promisify(execFile)("./bin/tiller",args,{
@@ -38,13 +38,15 @@ test("separate CLI clients share a tab, act by ref, see changes, and hold conseq
     assert.match(JSON.stringify(click),/Filtered/);
     const updated = await cli("screenshot",page.tab);
     assert.notDeepEqual(await readFile(updated.path),original);
-    await assert.rejects(cli("click",page.tab,find("Send")),/Held for human review/);
-    assert.equal((await cli("read",page.tab)).title,"Fixture");
+    const sent = await cli("click",page.tab,find("Send"));
+    assert.equal(sent.title,"Sent");
+    await assert.rejects(cli("click",page.tab,find("Delete")),/Held for human review/);
+    assert.equal((await cli("read",page.tab)).title,"Sent");
     assert.doesNotMatch(JSON.stringify(await cli("history")),/needle/);
     await cli("close",page.tab);
     await assert.rejects(cli("read",page.tab),/Unknown tab/);
   } finally {
-    try { await cli("stop"); } finally { server.close(); await rm(root,{recursive:true,force:true}); }
+    try { await cli("stop"); } finally { server.close(); await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100}); }
   }
 });
 
@@ -67,6 +69,7 @@ test("supports trusted pointer clicks, batch actions, select, press, navigation,
       <button id="ask" onclick="document.getElementById('dlg').textContent = confirm('Continue?') ? 'yes' : 'no'">Ask</button>
       <output id="status">idle</output><output id="keyout">none</output><output id="dlg">pending</output>
       <form><input aria-label="Msg"><button type="submit">Send</button></form>
+      <form><input aria-label="Danger"><button type="submit">Delete</button></form>
       <script>console.error('sample-err'); fetch('/fail');</script>
     </body>`);
   });
@@ -96,7 +99,7 @@ test("supports trusted pointer clicks, batch actions, select, press, navigation,
     const pressed = await cli("press", page.tab, "Enter", find("Search"));
     assert.match(JSON.stringify(pressed), /entered:tiller/);
 
-    await assert.rejects(cli("press", page.tab, "Enter", find("Msg")), /Held for human review/);
+    await assert.rejects(cli("press", page.tab, "Enter", find("Danger")), /Held for human review/);
 
     const evalRes = await cli("eval", page.tab, "({ title: document.title, h: document.body.scrollHeight })");
     assert.equal(evalRes.value.title, "Rich");
@@ -131,6 +134,6 @@ test("supports trusted pointer clicks, batch actions, select, press, navigation,
     await writeFile(join(root, "state/log/actions.jsonl"), "", { mode: 0o600 });
     assert.deepEqual(await cli("history"), []);
   } finally {
-    try { await cli("stop"); } finally { server.close(); await rm(root,{recursive:true,force:true}); }
+    try { await cli("stop"); } finally { server.close(); await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100}); }
   }
 });

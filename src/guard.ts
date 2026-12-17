@@ -7,10 +7,11 @@ export type OriginLevel = "trusted" | "normal" | "read";
 export interface Policy {
   classes: Partial<Record<ActionClass, Decision>>;
   origins: Record<string, OriginLevel>;
+  originClasses?: Record<string, Partial<Record<ActionClass, Decision>>>;
 }
 
 export const DEFAULT_POLICY: Policy = {
-  classes: { pay: "confirm", send: "confirm", delete: "confirm" },
+  classes: { pay: "confirm", send: "allow", delete: "confirm" },
   origins: {
     localhost: "trusted",
     "*.localhost": "trusted",
@@ -18,7 +19,34 @@ export const DEFAULT_POLICY: Policy = {
     "[::1]": "trusted",
     "*.test": "trusted",
   },
+  originClasses: {
+    // Keep human-review holds on direct email, chat, social, and task-tracker origins
+    // while allowing sends/replies/publishes on vendor support portals, cloud consoles, and admin tools.
+    "mail.google.com": { send: "confirm" },
+    "outlook.live.com": { send: "confirm" },
+    "outlook.office.com": { send: "confirm" },
+    "outlook.office365.com": { send: "confirm" },
+    "app.slack.com": { send: "confirm" },
+    "x.com": { send: "confirm" },
+    "twitter.com": { send: "confirm" },
+    "linkedin.com": { send: "confirm" },
+    "*.linkedin.com": { send: "confirm" },
+    "discord.com": { send: "confirm" },
+    "web.whatsapp.com": { send: "confirm" },
+    "messages.google.com": { send: "confirm" },
+    "app.asana.com": { send: "confirm" },
+  },
 };
+
+function mergeOriginClasses(
+  base: Record<string, Partial<Record<ActionClass, Decision>>> = {},
+  extra: Record<string, Partial<Record<ActionClass, Decision>>> = {},
+): Record<string, Partial<Record<ActionClass, Decision>>> {
+  const merged: Record<string, Partial<Record<ActionClass, Decision>>> = {};
+  for (const [pattern, rules] of Object.entries(base)) merged[pattern] = { ...rules };
+  for (const [pattern, rules] of Object.entries(extra)) merged[pattern] = { ...(merged[pattern] ?? {}), ...rules };
+  return merged;
+}
 
 export function loadPolicy(path: string): Policy {
   try {
@@ -26,10 +54,15 @@ export function loadPolicy(path: string): Policy {
     return {
       classes: { ...DEFAULT_POLICY.classes, ...(raw.classes ?? {}) },
       origins: { ...DEFAULT_POLICY.origins, ...(raw.origins ?? {}) },
+      originClasses: mergeOriginClasses(DEFAULT_POLICY.originClasses, raw.originClasses ?? {}),
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return { classes: { ...DEFAULT_POLICY.classes }, origins: { ...DEFAULT_POLICY.origins } };
+    return {
+      classes: { ...DEFAULT_POLICY.classes },
+      origins: { ...DEFAULT_POLICY.origins },
+      originClasses: mergeOriginClasses(DEFAULT_POLICY.originClasses),
+    };
   }
 }
 
@@ -154,7 +187,27 @@ export function classify(ctx: ElementContext | null, accessibleName: string, via
   return { cls: "ui", summary: "" };
 }
 
+function originClassDecision(policy: Policy, url: string, cls: ActionClass): Decision | undefined {
+  if (!policy.originClasses) return undefined;
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+  let best: Decision | undefined;
+  let bestLength = -1;
+  for (const [pattern, rules] of Object.entries(policy.originClasses)) {
+    const decision = rules?.[cls];
+    if (decision && hostMatches(host, pattern) && pattern.length > bestLength) {
+      best = decision;
+      bestLength = pattern.length;
+    }
+  }
+  return best;
+}
+
 export function decide(policy: Policy, url: string, cls: ActionClass): Decision {
   if (levelFor(policy, url) === "read" && cls !== "navigate") return "deny";
-  return policy.classes[cls] ?? "allow";
+  return originClassDecision(policy, url, cls) ?? policy.classes[cls] ?? "allow";
 }

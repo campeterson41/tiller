@@ -24,7 +24,7 @@ Use Tiller as the default browser for all web work (both signed-out and signed-i
    - `tiller dialog TAB accept|dismiss [TEXT]` answers an open `confirm` or `prompt` dialog reported in `dialog`.
 4. Ask the user on screen and control window visibility (`show`, `ask-status`, and `hide`):
    - Keep Tiller hidden in `special:tiller` for routine background reading, research, form fills, and screenshots. Do not call `show` unless the user needs to see or interact with the page.
-   - Whenever blocked by sign-in, two-factor authentication (2FA), a CAPTCHA or "verify you are human" check, a consent or payment approval (including held `pay`, `send`, or `delete` actions), or anything else requiring the user, call `show` on that tab with a clear one-sentence message and wait:
+   - Whenever blocked by sign-in, two-factor authentication (2FA), a CAPTCHA or "verify you are human" check, a consent or payment approval (including held `pay`, `delete`, or messaging-origin `send` actions), or anything else requiring the user, call `show` on that tab with a clear one-sentence message and wait:
      - CLI: `tiller show TAB --message "Please sign in here and click Done when ready." --wait 120`
      - MCP: `show` with `{ tab, message: "Please sign in here and click Done when ready.", wait_seconds: 120 }`
    - Tiller brings the tab onto the built-in laptop display (never an external monitor), sends a desktop notification, and displays a compact bottom banner that survives navigations and redirects while staying excluded from outlines and diffs.
@@ -43,11 +43,12 @@ Use Tiller as the default browser for all web work (both signed-out and signed-i
 Use Tiller by default for signed-in websites. Tiller persists cookies and logins in its own profile (`~/.local/share/tiller/profile`), so once the user signs into a site in Tiller, future agent runs reuse that session automatically.
 
 - Open the site in Tiller first.
-- If the site requires sign-in, 2FA, a CAPTCHA/"verify you are human" check, or a payment/consent approval, call `show` with a clear one-sentence message and `--wait` / `wait_seconds`, then re-read the page after `"done"`.
-- Never ask the user to type passwords anywhere except the site's own form, and never fill passwords yourself.
+- If the site requires sign-in, check any authorized password manager or credential store configured in the environment (such as 1Password) first and sign in using stored credentials and TOTP when available. Pass passwords via `tiller batch` on stdin so secrets stay out of CLI arguments, logs, and chat.
+- If credentials are missing or rejected, or when blocked by human-only 2FA (SMS, push, passkey), a CAPTCHA/"verify you are human" check, or a payment/consent approval, call `show` with a clear one-sentence message and `--wait` / `wait_seconds`, then re-read the page after `"done"`.
+- Never ask the user to type passwords in chat; when the user must enter a password manually, have them type it only in the site's own form via `show`.
 - Once the user finishes and no longer needs to watch or interact, call `hide` to return the window to `special:tiller`.
 
-Keep secrets out of CLI arguments. Follow the session's browser routing and recipient rules. Consequence labels (`pay`, `send`, `delete`) are heuristics and hold matching clicks or Enter submissions for human review.
+Keep secrets out of CLI arguments. Follow the session's browser routing and recipient rules. Consequence labels hold `pay` and `delete` actions everywhere by default, and hold `send` actions on direct email, chat, social, and task-tracker origins (Gmail, Outlook, Slack, X, LinkedIn, Discord, WhatsApp, Google Messages, Asana); `send`/`reply`/`publish` on vendor support portals, cloud consoles, and admin tools is allowed by default (configurable in `policy.json`). Agents may send vendor support replies directly under Cameron's standing customer-service authorization, while never emailing or messaging clients or other people without explicit approval.
 
 ## Signed-in apps
 
