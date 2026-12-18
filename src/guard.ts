@@ -207,7 +207,13 @@ function originClassDecision(policy: Policy, url: string, cls: ActionClass): Dec
   return best;
 }
 
-export function decide(policy: Policy, url: string, cls: ActionClass): Decision {
+export interface DecideOptions {
+  confirmDelete?: boolean;
+}
+
+export function decide(policy: Policy, url: string, cls: ActionClass, options: DecideOptions = {}): Decision {
   if (levelFor(policy, url) === "read" && cls !== "navigate") return "deny";
-  return originClassDecision(policy, url, cls) ?? policy.classes[cls] ?? "allow";
+  const decision = originClassDecision(policy, url, cls) ?? policy.classes[cls] ?? "allow";
+  if (decision === "confirm" && cls === "delete" && options.confirmDelete) return "allow";
+  return decision;
 }

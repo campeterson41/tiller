@@ -9,13 +9,13 @@ Use Tiller as the default browser for all web work (both signed-out and signed-i
 
 1. Open an authorized HTTP(S) URL with `tiller open URL`. Read the compact outline for named controls and their refs (`e1`, `e2`, ...).
 2. Act on a tab using refs:
-   - `tiller click TAB REF` sends a trusted pointer click (scrolling into view first, with DOM fallback).
+   - `tiller click TAB REF [--confirm-delete]` sends a trusted pointer click (scrolling into view first, with DOM fallback). Pass `--confirm-delete` (or MCP `confirmDelete: true`) only after the user has explicitly approved that specific deletion.
    - `tiller fill TAB REF TEXT` fills standard inputs, textareas, and `contenteditable` fields.
    - `tiller select TAB REF VALUE` selects an option on a native `<select>` by value or visible label.
-   - `tiller press TAB KEY [REF]` sends a key or shortcut (`Enter`, `Escape`, `Tab`, `Control+a`, `Control+Enter`, etc.).
+   - `tiller press TAB KEY [REF] [--confirm-delete]` sends a key or shortcut (`Enter`, `Escape`, `Tab`, `Control+a`, `Control+Enter`, etc.).
    - `tiller scroll TAB TARGET` scrolls `down`, `up`, `top`, `bottom`, a pixel delta, or a `REF`.
    - `tiller goto TAB URL`, `tiller back TAB`, `tiller forward TAB`, and `tiller reload TAB` navigate an existing tab.
-   - `tiller batch TAB` reads a JSON array of up to 32 steps (`fill`, `click`, `select`, `press`, `scroll`, `goto`, `wait`) from stdin and settles/diffs once at the end. Prefer `batch` whenever filling multiple fields or clicking through a known sequence.
+   - `tiller batch TAB [--confirm-delete]` reads a JSON array of up to 32 steps (`fill`, `click`, `select`, `press`, `scroll`, `goto`, `wait`; individual steps also accept `confirmDelete: true`) from stdin and settles/diffs once at the end. Prefer `batch` whenever filling multiple fields or clicking through a known sequence.
 3. Inspect state and visuals:
    - `tiller read TAB [--all]` refreshes the semantic outline.
    - `tiller screenshot TAB [--full]` captures the viewport (or full page with `--full`) and returns the PNG path and dimensions. In MCP, `screenshot` returns both the inline PNG and metadata JSON.
@@ -24,7 +24,7 @@ Use Tiller as the default browser for all web work (both signed-out and signed-i
    - `tiller dialog TAB accept|dismiss [TEXT]` answers an open `confirm` or `prompt` dialog reported in `dialog`.
 4. Ask the user on screen and control window visibility (`show`, `ask-status`, and `hide`):
    - Keep Tiller hidden in `special:tiller` for routine background reading, research, form fills, and screenshots. Do not call `show` unless the user needs to see or interact with the page.
-   - Whenever blocked by sign-in, two-factor authentication (2FA), a CAPTCHA or "verify you are human" check, a consent or payment approval (including held `pay`, `delete`, or messaging-origin `send` actions), or anything else requiring the user, call `show` on that tab with a clear one-sentence message and wait:
+   - Whenever blocked by sign-in, two-factor authentication (2FA), a CAPTCHA or "verify you are human" check, a consent or payment approval (including held `pay` or messaging-origin `send` actions), or anything else requiring the user to interact in the browser, call `show` on that tab with a clear one-sentence message and wait:
      - CLI: `tiller show TAB --message "Please sign in here and click Done when ready." --wait 120`
      - MCP: `show` with `{ tab, message: "Please sign in here and click Done when ready.", wait_seconds: 120 }`
    - Tiller brings the tab onto the built-in laptop display (never an external monitor), sends a desktop notification, and displays a compact bottom banner that survives navigations and redirects while staying excluded from outlines and diffs.
@@ -48,7 +48,7 @@ Use Tiller by default for signed-in websites. Tiller persists cookies and logins
 - Never ask the user to type passwords in chat; when the user must enter a password manually, have them type it only in the site's own form via `show`.
 - Once the user finishes and no longer needs to watch or interact, call `hide` to return the window to `special:tiller`.
 
-Keep secrets out of CLI arguments. Follow the session's browser routing and recipient rules. Consequence labels hold `pay` and `delete` actions everywhere by default, and hold `send` actions on direct email, chat, social, and task-tracker origins (Gmail, Outlook, Slack, X, LinkedIn, Discord, WhatsApp, Google Messages, Asana); `send`/`reply`/`publish` on vendor support portals, cloud consoles, and admin tools is allowed by default (configurable in `policy.json`). Agents may send vendor support replies directly under Cameron's standing customer-service authorization, while never emailing or messaging clients or other people without explicit approval.
+Keep secrets out of CLI arguments. Follow the session's browser routing and recipient rules. Consequence labels hold `pay` actions everywhere and hold `send` actions on direct email, chat, social, and task-tracker origins (Gmail, Outlook, Slack, X, LinkedIn, Discord, WhatsApp, Google Messages, Asana), while allowing `send`/`reply`/`publish` on vendor support portals, cloud consoles, and admin tools by default (configurable in `policy.json`). `delete` actions are held by default so an agent does not delete anything unprompted; once the user gives explicit permission for that specific deletion, the agent may execute it directly with `--confirm-delete` (CLI) or `confirmDelete: true` (MCP) without opening the window for the user to click it manually (`confirmDelete` never bypasses `pay`, held `send` origins, `read`-only origins, or `deny` rules). Agents may send vendor support replies directly under Cameron's standing customer-service authorization, while never emailing or messaging clients or other people without explicit approval.
 
 ## Signed-in apps
 

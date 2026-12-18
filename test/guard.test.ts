@@ -47,3 +47,22 @@ test("policy.json overrides classes and originClasses cleanly", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("confirmDelete allows confirmed deletes only and never overrides pay, held sends, or deny policies", () => {
+  assert.equal(decide(DEFAULT_POLICY, "https://dash.cloudflare.com/", "delete"), "confirm");
+  assert.equal(decide(DEFAULT_POLICY, "https://dash.cloudflare.com/", "delete", { confirmDelete: true }), "allow");
+
+  // Never bypasses pay or held direct-messaging sends.
+  assert.equal(decide(DEFAULT_POLICY, "https://dash.cloudflare.com/", "pay", { confirmDelete: true }), "confirm");
+  assert.equal(decide(DEFAULT_POLICY, "https://mail.google.com/mail/u/0/#inbox", "send", { confirmDelete: true }), "confirm");
+
+  // Never bypasses read-only origins or explicit deny rules.
+  const strictPolicy = {
+    classes: { ...DEFAULT_POLICY.classes, delete: "deny" as const },
+    origins: { ...DEFAULT_POLICY.origins, "readonly.example": "read" as const },
+    originClasses: { ...DEFAULT_POLICY.originClasses, "locked.example": { delete: "deny" as const } },
+  };
+  assert.equal(decide(strictPolicy, "https://dash.cloudflare.com/", "delete", { confirmDelete: true }), "deny");
+  assert.equal(decide(strictPolicy, "https://readonly.example/items", "delete", { confirmDelete: true }), "deny");
+  assert.equal(decide(strictPolicy, "https://locked.example/items", "delete", { confirmDelete: true }), "deny");
+});

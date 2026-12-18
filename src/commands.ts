@@ -102,13 +102,29 @@ async function raceDialog<T>(tab: Tab, action: Promise<T>): Promise<T | "dialog"
   }
 }
 
-async function clickRef(browser: Browser, tab: Tab, ref: string): Promise<void> {
+interface ActionOptions {
+  confirmDelete?: boolean;
+}
+
+function holdMessage(decision: "confirm" | "deny", cls: string, summary: string): string {
+  const hint = decision === "confirm" && cls === "delete"
+    ? " Ask the user for explicit permission first, then retry with --confirm-delete (or confirmDelete: true in MCP)."
+    : "";
+  return `Held for human review (${cls}): ${summary}${hint}`;
+}
+
+async function clickRef(browser: Browser, tab: Tab, ref: string, options: ActionOptions = {}): Promise<boolean> {
+  let confirmedDelete = false;
   await withElement(tab, ref, async ({ entry, session, call }) => {
     const context = await call(CONTEXT_FUNCTION);
     if (!context) throw Error("Element disappeared");
     const action = classify(context, entry.name);
-    if (decide(browser.policy, tab.url, action.cls) !== "allow") {
-      throw Error(`Held for human review (${action.cls}): ${action.summary || entry.name}`);
+    const decision = decide(browser.policy, tab.url, action.cls, options);
+    if (decision !== "allow") {
+      throw Error(holdMessage(decision, action.cls, action.summary || entry.name));
+    }
+    if (action.cls === "delete" && options.confirmDelete && decide(browser.policy, tab.url, action.cls) === "confirm") {
+      confirmedDelete = true;
     }
     await call(`function() {
       if (!this.isConnected || this.matches(':disabled,[aria-disabled=true]')) throw Error('Control unavailable');
@@ -146,6 +162,7 @@ async function clickRef(browser: Browser, tab: Tab, ref: string): Promise<void> 
       }`));
     }
   });
+  return confirmedDelete;
 }
 
 async function fillRef(browser: Browser, tab: Tab, ref: string, value: string): Promise<void> {
@@ -199,7 +216,8 @@ async function selectRef(browser: Browser, tab: Tab, ref: string, value: string)
   });
 }
 
-async function pressKey(browser: Browser, tab: Tab, keySpec: string, ref?: string): Promise<void> {
+async function pressKey(browser: Browser, tab: Tab, keySpec: string, ref?: string, options: ActionOptions = {}): Promise<boolean> {
+  let confirmedDelete = false;
   const parts = keySpec.split("+").map((p) => p.trim()).filter(Boolean);
   if (!parts.length) throw Error("Missing key name");
   const mainKey = parts.pop()!;
@@ -218,8 +236,12 @@ async function pressKey(browser: Browser, tab: Tab, keySpec: string, ref?: strin
       if (spec.key === "Enter") {
         const context = await call(CONTEXT_FUNCTION);
         const action = classify(context, entry.name, true);
-        if (decide(browser.policy, tab.url, action.cls) !== "allow") {
-          throw Error(`Held for human review (${action.cls}): ${action.summary || entry.name}`);
+        const decision = decide(browser.policy, tab.url, action.cls, options);
+        if (decision !== "allow") {
+          throw Error(holdMessage(decision, action.cls, action.summary || entry.name));
+        }
+        if (action.cls === "delete" && options.confirmDelete && decide(browser.policy, tab.url, action.cls) === "confirm") {
+          confirmedDelete = true;
         }
       }
       await call(`function() { if (!this.isConnected) throw Error('Element disappeared'); if (typeof this.focus === 'function') this.focus(); }`);
@@ -232,8 +254,12 @@ async function pressKey(browser: Browser, tab: Tab, keySpec: string, ref?: strin
     const ctx = active?.result?.value ?? null;
     if (ctx) {
       const action = classify(ctx, ctx.submitLabel || ctx.label || "", true);
-      if (decide(browser.policy, tab.url, action.cls) !== "allow") {
-        throw Error(`Held for human review (${action.cls}): ${action.summary || ctx.label}`);
+      const decision = decide(browser.policy, tab.url, action.cls, options);
+      if (decision !== "allow") {
+        throw Error(holdMessage(decision, action.cls, action.summary || ctx.label));
+      }
+      if (action.cls === "delete" && options.confirmDelete && decide(browser.policy, tab.url, action.cls) === "confirm") {
+        confirmedDelete = true;
       }
     }
   }
@@ -258,6 +284,7 @@ async function pressKey(browser: Browser, tab: Tab, keySpec: string, ref?: strin
       modifiers,
     }));
   }
+  return confirmedDelete;
 }
 
 async function scrollTab(tab: Tab, target: string): Promise<void> {
@@ -286,6 +313,7 @@ interface BatchStep {
   target?: string;
   url?: string;
   ms?: number;
+  confirmDelete?: boolean;
 }
 
 function parseBatch(raw: string | undefined): BatchStep[] {
@@ -552,11 +580,14 @@ export async function dispatchCommand(browser: Browser, args: string[]): Promise
   let extraResult: Record<string, unknown> = {};
 
   if (verb === "click") {
-    if (!arg2) throw Error("Missing ref");
+    const confirmDelete = args.includes("--confirm-delete");
+    const [ref] = args.slice(2).filter((a) => a !== "--confirm-delete");
+    if (!ref) throw Error("Missing ref");
     tab.beginAction();
-    try { await clickRef(browser, tab, arg2); }
-    catch (error) { record("failed or held"); throw error; }
-    record("dispatched");
+    let confirmedDelete = false;
+    try { confirmedDelete = await clickRef(browser, tab, ref, { confirmDelete }); }
+    catch (error) { record("failed or held", ref); throw error; }
+    record(confirmedDelete ? "dispatched (confirmed delete)" : "dispatched", ref);
   } else if (verb === "fill") {
     const text = args.length > 4 ? args.slice(3).join(" ") : arg3;
     if (!arg2 || text === undefined) throw Error("Missing ref or text");
@@ -572,11 +603,14 @@ export async function dispatchCommand(browser: Browser, args: string[]): Promise
     catch (error) { record("failed or held"); throw error; }
     record("dispatched");
   } else if (verb === "press") {
-    if (!arg2) throw Error("Missing key name");
+    const confirmDelete = args.includes("--confirm-delete");
+    const [key, ref] = args.slice(2).filter((a) => a !== "--confirm-delete");
+    if (!key) throw Error("Missing key name");
     tab.beginAction();
-    try { await pressKey(browser, tab, arg2, arg3); }
-    catch (error) { record("failed or held", arg3); throw error; }
-    record("dispatched", arg3);
+    let confirmedDelete = false;
+    try { confirmedDelete = await pressKey(browser, tab, key, ref, { confirmDelete }); }
+    catch (error) { record("failed or held", ref); throw error; }
+    record(confirmedDelete ? "dispatched (confirmed delete)" : "dispatched", ref);
   } else if (verb === "scroll") {
     tab.beginAction();
     await scrollTab(tab, arg2 || "down");
@@ -606,25 +640,29 @@ export async function dispatchCommand(browser: Browser, args: string[]): Promise
     await tab.answerDialog(arg2 === "accept", promptText);
     record(arg2!);
   } else if (verb === "batch") {
-    const steps = parseBatch(arg2);
+    const batchConfirmDelete = args.includes("--confirm-delete");
+    const [rawSteps] = args.slice(2).filter((a) => a !== "--confirm-delete");
+    const steps = parseBatch(rawSteps);
     tab.beginAction();
     let completed = 0;
+    let confirmedDelete = false;
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
       if (tab.dialog) break;
+      const stepOptions: ActionOptions = { confirmDelete: Boolean(step.confirmDelete || batchConfirmDelete) };
       try {
         if (step.action === "fill") {
           if (!step.ref || step.value === undefined) throw Error("Missing ref or value");
           await fillRef(browser, tab, step.ref, step.value);
         } else if (step.action === "click") {
           if (!step.ref) throw Error("Missing ref");
-          await clickRef(browser, tab, step.ref);
+          if (await clickRef(browser, tab, step.ref, stepOptions)) confirmedDelete = true;
         } else if (step.action === "select") {
           if (!step.ref || step.value === undefined) throw Error("Missing ref or value");
           await selectRef(browser, tab, step.ref, step.value);
         } else if (step.action === "press") {
           if (!step.key) throw Error("Missing key");
-          await pressKey(browser, tab, step.key, step.ref);
+          if (await pressKey(browser, tab, step.key, step.ref, stepOptions)) confirmedDelete = true;
         } else if (step.action === "scroll") {
           await scrollTab(tab, step.target || "down");
         } else if (step.action === "goto") {
@@ -645,7 +683,7 @@ export async function dispatchCommand(browser: Browser, args: string[]): Promise
         throw Error(`Step ${i} (${step.action}): ${(error as Error).message}. ${completed} earlier step(s) dispatched.`);
       }
     }
-    record(`batch:${completed}`);
+    record(confirmedDelete ? `batch:${completed} (confirmed delete)` : `batch:${completed}`);
     extraResult = { steps: completed };
   } else if (!["open", "read"].includes(verb)) {
     throw Error("Unknown command");

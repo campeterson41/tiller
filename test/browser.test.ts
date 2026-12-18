@@ -12,7 +12,7 @@ test("separate CLI clients share a tab, act by ref, see changes, and hold conseq
   const root = await mkdtemp(join(tmpdir(),"tiller-cli-"));
   const server = createServer((_req,res) => {
     res.setHeader("Content-Type","text/html");
-    res.end('<title>Fixture</title><label>Filter<input></label><button onclick="document.querySelector(\'output\').textContent=\'Filtered\'">Apply</button><output>Ready</output><button onclick="document.title=\'Sent\'">Send</button><button onclick="document.title=\'Deleted\'">Delete</button>');
+    res.end('<title>Fixture</title><label>Filter<input></label><button onclick="document.querySelector(\'output\').textContent=\'Filtered\'">Apply</button><output>Ready</output><button onclick="document.title=\'Sent\'">Send</button><button onclick="document.title=\'Deleted\'">Delete</button><button onclick="document.title=\'Paid\'">Pay now</button>');
   });
   await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
   const cli = async (...args:string[]) => JSON.parse((await promisify(execFile)("./bin/tiller",args,{
@@ -40,9 +40,15 @@ test("separate CLI clients share a tab, act by ref, see changes, and hold conseq
     assert.notDeepEqual(await readFile(updated.path),original);
     const sent = await cli("click",page.tab,find("Send"));
     assert.equal(sent.title,"Sent");
-    await assert.rejects(cli("click",page.tab,find("Delete")),/Held for human review/);
+    await assert.rejects(cli("click",page.tab,find("Delete")),/Held for human review \(delete\).*--confirm-delete/);
     assert.equal((await cli("read",page.tab)).title,"Sent");
-    assert.doesNotMatch(JSON.stringify(await cli("history")),/needle/);
+    await assert.rejects(cli("click",page.tab,find("Pay now"),"--confirm-delete"),/Held for human review \(pay\)/);
+    assert.equal((await cli("read",page.tab)).title,"Sent");
+    const deleted = await cli("click",page.tab,find("Delete"),"--confirm-delete");
+    assert.equal(deleted.title,"Deleted");
+    const hist = await cli("history");
+    assert.doesNotMatch(JSON.stringify(hist),/needle/);
+    assert.ok(hist.some((e: any) => e.action === "click" && e.outcome === "dispatched (confirmed delete)"));
     await cli("close",page.tab);
     await assert.rejects(cli("read",page.tab),/Unknown tab/);
   } finally {
@@ -69,7 +75,7 @@ test("supports trusted pointer clicks, batch actions, select, press, navigation,
       <button id="ask" onclick="document.getElementById('dlg').textContent = confirm('Continue?') ? 'yes' : 'no'">Ask</button>
       <output id="status">idle</output><output id="keyout">none</output><output id="dlg">pending</output>
       <form><input aria-label="Msg"><button type="submit">Send</button></form>
-      <form><input aria-label="Danger"><button type="submit">Delete</button></form>
+      <form onsubmit="event.preventDefault(); document.getElementById('status').textContent='deleted-form'"><input aria-label="Danger"><button type="submit">Delete</button></form>
       <script>console.error('sample-err'); fetch('/fail');</script>
     </body>`);
   });
@@ -99,7 +105,14 @@ test("supports trusted pointer clicks, batch actions, select, press, navigation,
     const pressed = await cli("press", page.tab, "Enter", find("Search"));
     assert.match(JSON.stringify(pressed), /entered:tiller/);
 
-    await assert.rejects(cli("press", page.tab, "Enter", find("Danger")), /Held for human review/);
+    await assert.rejects(cli("press", page.tab, "Enter", find("Danger")), /Held for human review \(delete\)/);
+    const confirmedPress = await cli("press", page.tab, "Enter", find("Danger"), "--confirm-delete");
+    assert.match(JSON.stringify(confirmedPress), /deleted-form/);
+
+    const confirmedBatch = await cli("batch", page.tab, JSON.stringify([
+      { action: "click", ref: find("Delete"), confirmDelete: true },
+    ]));
+    assert.equal(confirmedBatch.steps, 1);
 
     const evalRes = await cli("eval", page.tab, "({ title: document.title, h: document.body.scrollHeight })");
     assert.equal(evalRes.value.title, "Rich");

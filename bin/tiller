@@ -10,7 +10,7 @@ const browserVerbs = [
 const verbs = [...localVerbs,...appVerbs,...browserVerbs];
 if (!verbs.includes(args[0])) {
   console.log(
-    "tiller open URL | tabs | read TAB [--all] | screenshot TAB [--full] | click TAB REF | fill TAB REF TEXT | select TAB REF VALUE | press TAB KEY [REF] | scroll TAB TARGET | goto TAB URL | back TAB | forward TAB | reload TAB | batch TAB | dialog TAB accept|dismiss [TEXT] | console TAB [--errors] | net TAB [--failed] | eval TAB EXPR | show [TAB] [--message TEXT] [--wait SECONDS] | ask-status TAB [--wait SECONDS] [--clear] | hide | toggle | close TAB | history | stop | install-desktop [--dir DIR] | apps [APP|TOOL] | app TOOL [--write] | flow [--write] | profile | exec -- COMMAND [ARG...] | ssh HOST [COMMAND] | api [curl options] URL | mcp | mcp-tools -- PROGRAM | mcp-call TOOL -- PROGRAM"
+    "tiller open URL | tabs | read TAB [--all] | screenshot TAB [--full] | click TAB REF [--confirm-delete] | fill TAB REF TEXT | select TAB REF VALUE | press TAB KEY [REF] [--confirm-delete] | scroll TAB TARGET | goto TAB URL | back TAB | forward TAB | reload TAB | batch TAB [--confirm-delete] | dialog TAB accept|dismiss [TEXT] | console TAB [--errors] | net TAB [--failed] | eval TAB EXPR | show [TAB] [--message TEXT] [--wait SECONDS] | ask-status TAB [--wait SECONDS] [--clear] | hide | toggle | close TAB | history | stop | install-desktop [--dir DIR] | apps [APP|TOOL] | app TOOL [--write] | flow [--write] | profile | exec -- COMMAND [ARG...] | ssh HOST [COMMAND] | api [curl options] URL | mcp | mcp-tools -- PROGRAM | mcp-call TOOL -- PROGRAM"
   );
   process.exit(args.length && !["help","--help"].includes(args[0]) ? 1 : 0);
 }
@@ -40,10 +40,16 @@ async function run() {
     const {appCommand} = await import("../src/apps.ts");
     return appCommand(args);
   }
-  if (args[0] === "batch" && args.length === 2) {
-    const payload = await readStdin();
-    if (!payload) throw Error("Pass a JSON array of batch steps on stdin");
-    return (await import("../src/client.ts")).browserCommand(["batch", args[1], payload]);
+  if (args[0] === "batch") {
+    const confirmDelete = args.includes("--confirm-delete");
+    const rest = args.slice(1).filter((a) => a !== "--confirm-delete");
+    if (rest.length === 1) {
+      const payload = await readStdin();
+      if (!payload) throw Error("Pass a JSON array of batch steps on stdin");
+      const cmd = ["batch", rest[0], payload];
+      if (confirmDelete) cmd.push("--confirm-delete");
+      return (await import("../src/client.ts")).browserCommand(cmd);
+    }
   }
   return (await import("../src/client.ts")).browserCommand(args);
 }

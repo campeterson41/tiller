@@ -36,8 +36,13 @@ export async function serve() {
 
   server.registerTool("click", {
     description: "Click a named control by reference using trusted pointer input and return changes.",
-    inputSchema: { tab, ref },
-  }, async ({ tab, ref }) => text(await browserCommand(["click", tab, ref])));
+    inputSchema: {
+      tab,
+      ref,
+      confirmDelete: z.boolean().optional().describe("Allow a held delete/removal click only after the user has explicitly approved this specific deletion."),
+    },
+  }, async ({ tab, ref, confirmDelete }) =>
+    text(await browserCommand(confirmDelete ? ["click", tab, ref, "--confirm-delete"] : ["click", tab, ref])));
 
   server.registerTool("fill", {
     description: "Fill an editable input, textarea, or contenteditable field and return changes.",
@@ -51,8 +56,17 @@ export async function serve() {
 
   server.registerTool("press", {
     description: "Send a keyboard key or shortcut (for example Enter, Escape, Tab, Control+a), optionally focusing ref first.",
-    inputSchema: { tab, key: z.string(), ref: ref.optional() },
-  }, async ({ tab, key, ref }) => text(await browserCommand(ref ? ["press", tab, key, ref] : ["press", tab, key])));
+    inputSchema: {
+      tab,
+      key: z.string(),
+      ref: ref.optional(),
+      confirmDelete: z.boolean().optional().describe("Allow a held delete/removal Enter submission only after the user has explicitly approved this specific deletion."),
+    },
+  }, async ({ tab, key, ref, confirmDelete }) => {
+    const cmd = ref ? ["press", tab, key, ref] : ["press", tab, key];
+    if (confirmDelete) cmd.push("--confirm-delete");
+    return text(await browserCommand(cmd));
+  });
 
   server.registerTool("scroll", {
     description: "Scroll a tab (down, up, top, bottom, pixel delta, or element ref).",
@@ -71,9 +85,12 @@ export async function serve() {
         target: z.string().optional(),
         url: z.string().url().optional(),
         ms: z.number().int().min(0).max(10000).optional(),
+        confirmDelete: z.boolean().optional().describe("Allow this delete/removal step only after explicit user approval."),
       })).min(1).max(32),
+      confirmDelete: z.boolean().optional().describe("Allow held delete/removal steps in this batch only after explicit user approval."),
     },
-  }, async ({ tab, steps }) => text(await browserCommand(["batch", tab, JSON.stringify(steps)])));
+  }, async ({ tab, steps, confirmDelete }) =>
+    text(await browserCommand(confirmDelete ? ["batch", tab, JSON.stringify(steps), "--confirm-delete"] : ["batch", tab, JSON.stringify(steps)])));
 
   server.registerTool("dialog", {
     description: "Accept or dismiss an open confirm or prompt dialog on a tab.",
